@@ -84,8 +84,17 @@ def status():
             'models': list(MODELS), 'endpoint': URL}
 
 
+# Optional deployment-wide budget. Apply it to actual requests, including retries.
+request_guard = None
+
+
+def service_client(timeout):
+    hooks = {'request': [request_guard]} if request_guard is not None else {}
+    return httpx.Client(timeout=timeout, follow_redirects=False, event_hooks=hooks)
+
+
 def client():
-    return httpx.Client(timeout=httpx.Timeout(90, connect=10), follow_redirects=False)
+    return service_client(httpx.Timeout(90, connect=10))
 
 
 def credentials():

@@ -462,14 +462,33 @@ def evidence(c, who, bid, query, permitted, *, include_awards=False):
     return ordered[:5]
 
 
-DATE_TEXT = re.compile(r'(20\d{2})\s*(?:年|[-/.])\s*(\d{1,2})\s*(?:月|[-/.])\s*(\d{1,2})(?:\s*[日号])?'
-                       r'(?:[ T]*(早上|上午|中午|下午|晚上)?\s*(\d{1,2})\s*[:：时点]\s*(\d{1,2})?(?:\s*分)?)?'
-                       r'(?![\d])')
+_YEAR = r'(20\d{2})\s*(?:年|[-/.])\s*'
+_MONTH_DAY_TIME = (r'(\d{1,2})\s*(?:月|[-/.])\s*(\d{1,2})(?:\s*[日号])?'
+                   r'(?:[ \t]*[（(][ \t]*(?:周|星期|礼拜)[一二三四五六日天][ \t]*[）)])?'
+                   r'(?:\s*(?:T\s*)?(?:(早上|上午|中午|下午|晚上)\s*)?(\d{1,2})\s*[:：时点]\s*(\d{1,2}|半)?(?:\s*分)?)?'
+                   r'(?!\d)')
+DATE_TEXT = re.compile(_YEAR + _MONTH_DAY_TIME)
+# Only consider an abbreviated date with an explicit 月, never a score or a ratio.
+DEADLINE_DATE = re.compile(r'(?<!\d)(?:' + _YEAR + r'|(?=\d{1,2}\s*月))' + _MONTH_DAY_TIME)
 EVENT_STAGE = {
-    '报名': re.compile(r'报名|申报|注册'), '作品提交': re.compile(r'提交|上传|交付|交件|交稿'),
+    '报名': re.compile(r'报名(?!费|表|材料|结果|名单|人数)|申报(?!材料|结果)|注册(?!费)'),
+    '作品提交': re.compile(r'提交|上传|交付|交件|交稿|递交|(?:作品|材料)截止'),
     '比赛': re.compile(r'比赛|竞赛|赛程|答辩'),
 }
 END_MARKER = re.compile(r'截止|截至|结束|为止')
+DEADLINE_EXTENSION = re.compile(r'延长至|延期至|顺延至|推迟至|延至')
+DEADLINE_REVISION = re.compile(DEADLINE_EXTENSION.pattern + r'|(?:调整|改|变更|更正)[为至]|提前至')
+DEADLINE_CHANGE = r'(?:(?:现已?|已|将|统一)[ \t]*)?(?:' + DEADLINE_REVISION.pattern + r')[ \t]*'
+_REPLACED_DATE = re.compile(DEADLINE_DATE.pattern + r'[ \t]*(?:[（(]北京时间[）)][ \t]*)?(?:[，,。；;][ \t]*)?'
+                            r'(?P<change>' + DEADLINE_CHANGE + r')(?=20\d{2}\s*[年./-]|\d{1,2}\s*月)')
+_NEXT_STAGE = re.compile(r'\s*(?:初赛|复赛|决赛|校赛|省赛|国赛|全国赛|校内)?'
+                         r'(?:(?:作品|材料)(?:提交|上传|截止)|报名|注册|申报|提交|上传)')
+_RANGE_GAP = re.compile(r'至|到|截至|[~～—–-]|[，,]\s*截[至止](?:时间|日期)?[为：:]?')
+_SAME_MONTH_RANGE = re.compile(r'(?<!\d)(\d{1,2}[ \t]*月)[ \t]*\d{1,2}[ \t]*[日号][ \t]*'
+                               r'(?:至|到|[~～—–-])[ \t]*(?=\d{1,2}[ \t]*[日号])')
+_BEFORE_ACTION = re.compile(r'\s*(?:之|以)?前\s*(?:(?:在|通过|登录)\w{0,12}(?:平台|官网|系统))?'
+                            r'(?:完成|办理|进行)?(?:线上|网上|在线)?'
+                            r'(?:报名(?!费|材料|结果|名单|人数|开始|开放)|注册(?!费)|申报(?!结果)|提交|上传|递交|交稿|交件|作品(?:提交|上传))')
 EDITION = re.compile(r'(?<!\d)20\d{2}(?!\d)|第[0-9一二三四五六七八九十百]+届')
 TOPIC_FRAMING = re.compile(r'关于(?:举办|开展|公布|组织|参加|启动)?|报名时间|作品材料|作品|材料|申报|赛事|大赛|'
                            r'组织|开展|举办|发布|公告|延期|官方|安排|多少|几天|何时|参赛|还剩|还有|倒计时|截止到|'
@@ -524,42 +543,113 @@ def _requested_stages(query):
     return stages
 
 
+def expand_date_range(text):
+    """Expand 3月1日至10日 for matching only. Never rewrite the source quote."""
+    return _SAME_MONTH_RANGE.sub(r'\g<0>\g<1>', text)
+
+
+def normalize_deadline_changes(text):
+    """Match on the replacement date only, leaving other stages and source offsets intact."""
+    if not DEADLINE_REVISION.search(text):
+        return text
+    return _REPLACED_DATE.sub(r'\g<change>', text)
+
+
+def _deadline_stage(text):
+    """Identify the action in one deadline clause, shared with source comparison."""
+    text = ''.join(text.split())
+    if re.search(r'(?:提交|上传|递交)(?:电子版)?报名表|报名表(?:提交|上传|递交)', text):
+        return '报名'
+    if re.search(r'作品(?:上传|提交)|(?:上传|提交)(?:参赛)?作品', text):
+        return '作品提交'
+    text = re.sub(r'(?:报名|申报|注册)(?:成功|完成|通过)?[以之]?后', '', text)
+    return next((name for name, pattern in EVENT_STAGE.items() if pattern.search(text)), None)
+
+
+def _deadline_day(match, previous_day):
+    year, month, day = match.group(1, 2, 3)
+    if not year and not previous_day:
+        return None
+    try:
+        value = date(int(year) if year else previous_day.year, int(month), int(day))
+    except ValueError:
+        return None
+    # Do not infer a rollover into another year.
+    return None if not year and value < previous_day else value
+
+
+def _deadline_clauses(line):
+    for sentence in re.split(r'[；;。|｜]', line):
+        start = 0
+        dates = DEADLINE_DATE.finditer(sentence)
+        previous = next(dates, None)
+        # Split only between dated actions. Keep “报名成功后，请于…” together
+        # and retain the shared stage in “报名开始…，截止时间为…”.
+        for current in dates:
+            gap = sentence[previous.end():current.start()]
+            separator = re.search(r'[，,、]|并(?=于\s*$)', gap)
+            if separator and not _RANGE_GAP.fullmatch(gap.strip()):
+                end = previous.end() + separator.start()
+                yield sentence[start:end]
+                start = end + 1
+            elif _NEXT_STAGE.match(gap):
+                # OCR may remove the only space between 日 and 作品提交截止.
+                yield sentence[start:previous.end()]
+                start = previous.end()
+            previous = current
+        yield sentence[start:]
+
+
 def _deadline_entries(quote):
     # Also recognize dates from earlier OCR imports without rewriting stored quotations.
-    quote = normalize_ocr(quote)
+    quote = expand_date_range(normalize_ocr(quote))
     lines = [line.strip() for line in quote.splitlines() if line.strip()]
+    anchor = None
     for index, line in enumerate(lines):
-        for clause in re.split(r'[；;。]|[，,](?=\s*(?:报名|作品|材料|提交|比赛|竞赛|赛程|答辩))', line):
-            found = list(DATE_TEXT.finditer(clause))
-            if not found:
+        preceding = lines[index - 1] if index else ''
+        previous_label = END_MARKER.search(preceding) and not DEADLINE_DATE.search(preceding)
+        for clause in _deadline_clauses(normalize_deadline_changes(line)):
+            if not clause.strip():
                 continue
-            preceding = lines[index - 1] if index else ''
-            previous_label = END_MARKER.search(preceding) and not DATE_TEXT.search(preceding)
-            explicit_stage = any(pattern.search(clause) for pattern in EVENT_STAGE.values())
-            context = preceding + ' ' + clause if previous_label and not explicit_stage else clause
-            is_range = len(found) > 1 and re.search(r'至|到|[~～—–]', clause[found[-2].end():found[-1].start()])
-            if not (END_MARKER.search(context) or (is_range and explicit_stage)):
+            # Only consecutive deadlines can share a year. A redacted line breaks continuity.
+            previous_day, anchor = anchor, None
+            found = list(DEADLINE_DATE.finditer(clause))
+            if not found or len(found) > 2:
                 continue
+            stage = _deadline_stage(clause)
+            context = preceding + ' ' + clause if previous_label and not stage else clause
             if re.search(r'暂定|待定|另行通知|预计', context):
                 continue
             selected = found[-1]
-            if len(found) > 1 and not is_range:
+            if len(found) == 2:
+                gap = clause[found[0].end():selected.start()].strip()
+                if not _RANGE_GAP.fullmatch(gap):
+                    continue
+                previous_day = _deadline_day(found[0], previous_day)
+                if not previous_day or not (stage or END_MARKER.search(context)):
+                    continue
+            elif not END_MARKER.search(context) and not (
+                    stage and DEADLINE_EXTENSION.search(clause) and not re.search('开始|开放|启动|开启|起始', clause)):
+                action = clause[selected.end():]
+                if not _BEFORE_ACTION.match(action):
+                    continue
+                stage = _deadline_stage(action)
+            calendar_day = _deadline_day(selected, previous_day)
+            if not calendar_day or (len(found) == 2 and calendar_day < previous_day):
                 continue
-            label = next((name for name, pattern in EVENT_STAGE.items() if pattern.search(context)), '截止')
-            year, month, day, period, hour, minute = selected.groups()
-            try:
-                calendar_day = date(int(year), int(month), int(day))
-            except ValueError:
-                continue
+            period, hour, minute = selected.group(4, 5, 6)
             time = ''
             if hour is not None:
-                hours, minutes = int(hour), int(minute or 0)
+                if minute == '半' and not re.search(r'[时点]\s*半', selected[0]):
+                    continue
+                hours, minutes = int(hour), 30 if minute == '半' else int(minute or 0)
                 if period in ('中午', '下午', '晚上') and 1 <= hours < 12:
                     hours += 12
                 if hours > 24 or minutes > 59 or (hours == 24 and minutes != 0):
                     continue
                 time = f' {hours:02d}:{minutes:02d}'
-            yield label, calendar_day, time
+            anchor = calendar_day
+            yield stage or _deadline_stage(context) or '截止', calendar_day, time
 
 
 def registration_closed(excerpt, now):

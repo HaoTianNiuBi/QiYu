@@ -13,8 +13,8 @@
 .qiyu-date .ant-picker-suffix { color: #6a765e; }
 
 .qiyu-date--sage.ant-picker:not(.ant-picker-disabled) {
-  background: #e2e8d6;
-  border-color: #a7b59a;
+  background: var(--sage-field);
+  border-color: var(--sage-line);
 }
 
 .qiyu-date--sage.ant-picker:not(.ant-picker-disabled):is(:hover, .ant-picker-focused) {
@@ -33,8 +33,8 @@
 }
 
 .qiyu-calendar--sage .ant-picker-panel-container {
-  background: #edf0e1;
-  border-color: #a7b59a;
+  background: var(--sage-sheet);
+  border-color: var(--sage-line);
 }
 
 .qiyu-calendar--sage :is(.ant-picker-header, .ant-picker-footer) { border-color: #cbd5bc; }

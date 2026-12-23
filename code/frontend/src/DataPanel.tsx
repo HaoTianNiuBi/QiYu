@@ -59,7 +59,7 @@ export default function DataPanel({ state, initialLibrary, disabled, onClose, on
       <Button onClick={() => setConfirming(false)} disabled={Boolean(busy)}>取消</Button>
       <Button danger type="primary" loading={busy === "reset"} onClick={() => void clear()}>清空全部数据</Button>
     </Space> : null}>
-    {confirming ? <p className="modal-copy">将永久删除这个空间的全部对话、记忆库、档案、提醒和胶囊，敏感记忆设置也会重置。</p> :
+    {confirming ? <p className="modal-copy">将永久删除这个空间的全部对话、记忆库、档案、提醒、日程、关注的网页和胶囊，敏感记忆设置也会重置。</p> :
       <div className="planning-list">
         <label className="planning-library">导出范围
           <Select aria-label="导出范围" value={library} onChange={setLibrary} disabled={Boolean(busy)}

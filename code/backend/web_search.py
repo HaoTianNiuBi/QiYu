@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
-from deepseek_provider import credentials
+from deepseek_provider import credentials, service_client
 
 URL = 'https://api.deepseek.com/v1/tools/search'
 MAX_QUERY_LENGTH = 128
@@ -12,7 +12,7 @@ MAX_RESULTS = 5
 
 
 def client():
-    return httpx.Client(timeout=httpx.Timeout(12, connect=5), follow_redirects=False)
+    return service_client(httpx.Timeout(12, connect=5))
 
 
 def is_web_url(value):

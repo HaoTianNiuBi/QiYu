@@ -240,7 +240,7 @@ export default function MemoryLedger(props: Props) {
                 }
               >
                 <div className="memory-status">
-                  <Tag color={m.status === "active" ? "green" : undefined}>
+                  <Tag color={m.status === "active" ? "success" : undefined}>
                     {statusNames[m.status]}
                   </Tag>
                   <span>{m.kind === "goal" ? "目标" : m.kind === "fact" ? "个人信息" : "偏好"}</span>
@@ -313,6 +313,7 @@ export default function MemoryLedger(props: Props) {
         }} />}
       <Modal
         title="修改记忆"
+        rootClassName="sage-modal"
         open={!!edit}
         onCancel={() => setEdit(null)}
         okText="保存修改"

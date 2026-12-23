@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f2ebdb">
+  <link rel="icon" href="/auth/leaf.webp">
+  <title>登录 · 栖语</title>
+  <style>
+    * { box-sizing: border-box }
+    body {
+      margin: 0; color: #253b31; background: #f2ebdb;
+      font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+      display: grid; align-items: center; min-height: 100vh; min-height: 100svh;
+    }
+    body::before {
+      content: ""; position: fixed; inset: 0; z-index: -1;
+      background: linear-gradient(90deg, #f2ebdb 10%, #f2ebdbf5 37%, #f2ebdb22 86%),
+        url("/auth/branch.webp") 65% 60% / cover;
+    }
+    main { width: min(350px, 86vw); margin: 52px 0 64px max(10vw, (100vw - 1080px) / 2); }
+    header { display: flex; gap: 14px; align-items: center; margin-bottom: 40px }
+    h1 { margin: 0; font: 600 40px/1.26 "Songti SC", SimSun, serif; letter-spacing: .1em }
+    header p { margin: 4px 0 0; color: #4b604d; font-size: 14px; letter-spacing: .11em }
+    label { display: block; font-size: 14px; margin: 22px 0 8px }
+    button, input { font: inherit; color: inherit; border-radius: 9px; height: 48px }
+    button { cursor: pointer; border: 0 }
+    input { width: 100%; padding: 0 14px; border: 1px solid #b6a889; background: #e9e0cb; font-size: 16px }
+    input::placeholder { color: #756f5b; font-size: 14px }
+    input:hover { border-color: #798b65 }
+    input:focus, button:focus-visible { outline: 2px solid #527055; outline-offset: 2px }
+    input:autofill { box-shadow: inset 0 0 0 100vmax #e9e0cb; -webkit-text-fill-color: #253b31 }
+    input::-ms-reveal { display: none }
+    .secret { position: relative }
+    .secret input { padding-right: 48px }
+    .show { display: grid; place-items: center; width: 46px; position: absolute; top: 0; right: 0;
+      color: #58694d; background: transparent }
+    .show:hover { color: #244732 }
+    .show[aria-pressed=false] line { display: none }
+    .enter { width: 100%; margin-top: 28px; color: #f7f0dd; background: #355e48; letter-spacing: .15em }
+    .enter:hover { background: #284b37 }
+    .enter:disabled { background: #5d765c; cursor: wait }
+    [role=alert] { font-size: 14px; margin: 16px 0 0; color: #903d30 }
+    [role=alert]:empty { display: none }
+    @media (max-width: 740px) {
+      body::before { background: linear-gradient(#f2ebdb 0% 34%, #f2ebdbec 53%, #f2ebdb00 98%),
+        url("/auth/branch.webp") right bottom / auto 55% no-repeat }
+      main { margin: 50px auto max(58px, 19svh) }
+      header { margin-bottom: 32px }
+    }
+    @media (max-height: 610px) {
+      main { margin-block: 30px 58px }
+      header { margin-bottom: 22px }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/auth/leaf.webp" alt="" width="68" height="68">
+    <div><h1>栖语</h1><p>留一处空间，给自己</p></div>
+  </header>
+  <form method="post" action="/auth/login">
+    <label for="username">账号</label>
+    <input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"
+      inputmode="numeric" placeholder="请输入账号" maxlength="80" required enterkeyhint="next">
+    <label for="password">密码</label>
+    <div class="secret">
+      <input id="password" type="password" name="password" autocomplete="current-password"
+        placeholder="请输入密码" maxlength="160" required enterkeyhint="go">
+      <button class="show" type="button" aria-label="显示密码" aria-pressed="false" aria-controls="password">
+        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+          <path d="M2 12Q12 -3 22 12Q12 27 2 12Z"/><circle cx="12" cy="12" r="3.4"/><line x1="3" y1="3" x2="21" y2="21"/>
+        </svg>
+      </button>
+    </div>
+    <p role="alert">LOGIN_ERROR</p>
+    <button class="enter" type="submit">登录</button>
+  </form>
+</main>
+<script nonce="SCRIPT_NONCE">
+  const toggle = document.querySelector(".show"), field = document.querySelector("#password");
+  const submit = document.querySelector(".enter");
+  function displayPassword(visible) {
+    field.type = visible ? "text" : "password";
+    toggle.setAttribute("aria-pressed", String(visible));
+    toggle.setAttribute("aria-label", visible ? "隐藏密码" : "显示密码");
+  }
+  toggle.onclick = () => displayPassword(field.type === "password");
+  document.querySelector("form").onsubmit = () => {
+    displayPassword(false);
+    submit.disabled = true;
+    submit.textContent = "登录中…";
+  };
+  window.addEventListener("pageshow", e => {
+    if (e.persisted) field.value = "";
+    displayPassword(false);
+    submit.disabled = false;
+    submit.textContent = "登录";
+  });
+</script>
+</body>
+</html>

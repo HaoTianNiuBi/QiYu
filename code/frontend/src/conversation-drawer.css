@@ -22,11 +22,3 @@
 .conversation-action:disabled{opacity:.4;cursor:default}
 .conversation-action:focus-visible{outline:2px solid #356451;outline-offset:2px}
 
-.conversation-drawer {
-  --button-bg: #e2e8d6;
-  --button-border: #a7b59a;
-  --button-hover-bg: #dbe4cd;
-  --button-hover-border: #889b7a;
-  --button-active-bg: #d0ddc2;
-}
-

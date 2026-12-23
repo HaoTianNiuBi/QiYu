@@ -1,21 +1,24 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { App as AntApp, Button, Checkbox, Input, Modal, Select } from "antd";
-import { ArrowRightOutlined, FileTextOutlined, FolderOpenOutlined, GlobalOutlined, MessageOutlined, PlusOutlined, TrophyOutlined } from "@ant-design/icons";
+import { ApartmentOutlined, ArrowRightOutlined, DiffOutlined, FolderOpenOutlined, GlobalOutlined, MessageOutlined } from "@ant-design/icons";
 import { knowledgeDownload, previewKnowledgeFile, readKnowledge, readKnowledgeFile, removeKnowledgeFile,
   saveKnowledgeSchool, updateKnowledgeFile, uploadKnowledgeFile } from "./api";
 import type { KnowledgeExtraction, KnowledgeFile, KnowledgeFileDetail, KnowledgeKind, KnowledgeLibrary, KnowledgeSchool } from "./api";
 import type { Library } from "./store";
+import KnowledgeShelf, { kindOptions } from "./KnowledgeShelf";
 
-const kinds: Record<KnowledgeKind, string> = { notice: "竞赛通知", award: "获奖证书", other: "其他资料" };
+const KnowledgeGraph = lazy(() => import("./KnowledgeGraph"));
+const KnowledgeCompare = lazy(() => import("./KnowledgeCompare"));
+export type KnowledgeView = "knowledge" | "graph" | "compare";
+type GraphControls = {
+  view: KnowledgeView; onSchool: (library: string) => void; onMemory: (library: string, id: string) => void;
+};
+
 const emptySchool = { name: "", url: "" };
 const maxUploadBytes = 8 * 1024 * 1024;
 const maxReadableChars = 60000;
 const acceptedFiles = ".pdf,.docx,.txt,.md,.png,.jpg,.jpeg,.webp";
-const dateFormat = new Intl.DateTimeFormat("zh-CN");
-
-const kindOptions = (Object.keys(kinds) as KnowledgeKind[]).map((value) => ({ value, label: kinds[value] }));
-
 function encodeFile(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -320,13 +323,14 @@ function SchoolSettings({ school, library, initiallyOpen, onChanged }: {
   </details>;
 }
 
-function KnowledgeLibraryView({ library, initialFile, initialSchool, revision, onChat, onChanged }: {
+function KnowledgeLibraryView({ library, initialFile, initialSchool, revision, onChat, onChanged, view, onSchool, onMemory }: GraphControls & {
   library: Library; initialFile?: string; initialSchool?: boolean; revision: number; onChat: () => void; onChanged: () => void;
 }) {
   const [data, setData] = useState<KnowledgeLibrary>();
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState("");
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [lastUpload, setLastUpload] = useState("");
   const [selected, setSelected] = useState(initialFile);
 
   useEffect(() => {
@@ -347,33 +351,18 @@ function KnowledgeLibraryView({ library, initialFile, initialSchool, revision, o
   }
 
   return <>
-    {!!data && <div className="knowledge-content">
-      <section aria-labelledby="knowledge-files-title" className="knowledge-files">
-        <div className="knowledge-section-head">
-          <h2 id="knowledge-files-title">我的资料</h2>
-          <Button className="knowledge-main-action" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setUploadOpen(true)}>上传资料</Button>
-        </div>
-        {data.files.length === 0 ? <div className="knowledge-empty knowledge-empty-shelf">
-          <FolderOpenOutlined aria-hidden="true" />
-          <p>上传竞赛通知或获奖证书，聊天时就可以引用。</p>
-        </div> :
-          <ul className="knowledge-file-list">
-            {data.files.map((file) => <li key={file.id}>
-              <button type="button" className="knowledge-file-row" onClick={() => setSelected(file.id)}>
-                <span className={`knowledge-file-icon knowledge-file-icon--${file.kind}`}>
-                  {file.kind === "award" ? <TrophyOutlined aria-hidden="true" /> : <FileTextOutlined aria-hidden="true" />}
-                </span>
-                <span className="knowledge-file-body"><strong>{file.title}</strong><span className="knowledge-file-meta">
-                  <span>{kinds[file.kind]}</span>
-                  {file.status === "needs_text" && <span className="knowledge-file-status">待补文字</span>}
-                  {file.status === "partial" && <span className="knowledge-file-status">仅读取部分 · 待核对</span>}
-                </span></span>
-                <time dateTime={new Date(file.updated).toISOString()}>{dateFormat.format(file.updated)}</time>
-                <ArrowRightOutlined aria-hidden="true" className="knowledge-file-open" />
-              </button>
-            </li>)}
-          </ul>}
-      </section>
+    {!!data && view === "graph" && <Suspense fallback={<p role="status">正在整理资料之间的联系…</p>}>
+      <KnowledgeGraph key={JSON.stringify([library.id, revision, attempt])} library={library.id}
+        onFile={setSelected} onSchool={() => onSchool(library.id)} onMemory={id => onMemory(library.id, id)}
+        onUpload={() => setUploadOpen(true)} />
+    </Suspense>}
+    {!!data && view === "compare" && <Suspense fallback={<p role="status">正在打开资料对比…</p>}>
+      <KnowledgeCompare library={library.id} revision={revision} files={data.files} onUpload={() => setUploadOpen(true)}
+        onFile={setSelected} onRefresh={refresh} />
+    </Suspense>}
+    {!!data && view === "knowledge" && <div className="knowledge-content">
+      <KnowledgeShelf key={data.files.length ? lastUpload : "empty"} library={library.id} files={data.files} revision={revision + ":" + attempt}
+        onUpload={() => setUploadOpen(true)} onFile={setSelected} onRefresh={refresh} />
       <div className="knowledge-tools">
         <SchoolSettings library={library.id} school={data.school ?? emptySchool} initiallyOpen={initialSchool}
           onChanged={(school) => {
@@ -389,6 +378,7 @@ function KnowledgeLibraryView({ library, initialFile, initialSchool, revision, o
     {error && <div className="knowledge-load-error" role="alert"><p>{error}</p><Button onClick={refresh}>重试</Button></div>}
     {uploadOpen && <KnowledgeUpload library={library.id} onClose={() => setUploadOpen(false)} onSaved={(file) => {
       setUploadOpen(false);
+      setLastUpload(file.id);
       refresh();
       if (file.status !== "ready" || file.warning) setSelected(file.id);
     }} />}
@@ -397,23 +387,29 @@ function KnowledgeLibraryView({ library, initialFile, initialSchool, revision, o
   </>;
 }
 
-export default function KnowledgePanel({ libraries, initialLibrary, initialFile, initialSchool, revision, onChat, onChanged }: {
+export default function KnowledgePanel({ libraries, initialLibrary, initialFile, initialSchool, revision, onChat, onChanged,
+  view, onSchool, onMemory, onView }: GraphControls & {
+  onView: (library: string, view: KnowledgeView) => void;
   libraries: Library[]; initialLibrary: string | null; initialFile?: string; initialSchool?: boolean; revision: number;
   onChat: (library: string) => void; onChanged: () => void;
 }) {
-  const [libraryId, setLibraryId] = useState(initialLibrary ?? libraries[0]?.id);
   const heading = useRef<HTMLHeadingElement>(null);
-  const library = libraries.find((item) => item.id === libraryId) ?? libraries[0];
+  const library = libraries.find((item) => item.id === initialLibrary) ?? libraries[0];
   useEffect(() => heading.current?.focus({ preventScroll: true }), []);
-  return <div className="knowledge-page">
+  return <div className={"knowledge-page" + (view !== "graph" ? " notebook-compact" : "")}>
     <header className="knowledge-page-header">
       <h1 ref={heading} tabIndex={-1}>个人知识库</h1>
       {library && <label className="knowledge-library-choice"><span>所属记忆库</span>
-        <Select<string> aria-label="所属记忆库" value={library.id} onChange={setLibraryId}
+        <Select<string> aria-label="所属记忆库" value={library.id} onChange={id => onView(id, view)}
           options={libraries.map((item) => ({ value: item.id, label: item.name }))} />
       </label>}
     </header>
-    {library ? <KnowledgeLibraryView key={library.id} library={library} initialFile={library.id === initialLibrary ? initialFile : undefined}
+    {library && <div className="notebook-tabs" role="group" aria-label="知识库视图">
+      <button aria-pressed={view === "knowledge"} onClick={() => view !== "knowledge" && onView(library.id, "knowledge")}><FolderOpenOutlined /> 我的资料</button>
+      <button aria-pressed={view === "graph"} onClick={() => view !== "graph" && onView(library.id, "graph")}><ApartmentOutlined /> 知识图谱</button>
+      <button aria-pressed={view === "compare"} onClick={() => view !== "compare" && onView(library.id, "compare")}><DiffOutlined /> 资料对比</button>
+    </div>}
+    {library ? <KnowledgeLibraryView key={library.id} view={view} onSchool={onSchool} onMemory={onMemory} library={library} initialFile={library.id === initialLibrary ? initialFile : undefined}
       initialSchool={library.id === initialLibrary && initialSchool} revision={revision}
       onChat={() => onChat(library.id)} onChanged={onChanged} /> : <p className="knowledge-empty">先新建一个记忆库。</p>}
   </div>;

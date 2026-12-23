@@ -1,7 +1,7 @@
 /* v0.1 revision: ink, warm paper, botanical margins and mineral accents. */
 :root {
   color: #233d32;
-  background: #f8f6ef;
+  background: var(--paper);
   --muted: #53634f;
   --line: #d9d9c8;
   --ochre: #a47b3b;
@@ -93,6 +93,19 @@
   color: #56694e;
   font-size: 11px;
 }
+.version-note:has(.review-signout) { padding-block: 2px; }
+.review-signout {
+  margin-inline-start: auto;
+  min-height: 36px;
+  padding-inline: 6px;
+  border: 0;
+  border-radius: 6px;
+  font-size: 13px;
+  color: #30553f;
+  background: transparent;
+}
+.review-signout:hover { background: #d9e0c8; }
+.review-signout:focus-visible { outline: 2px solid var(--green); }
 .version-note {
   background: #e6e6d5;
   border-color: #ccd1ba;
@@ -173,7 +186,6 @@
   color: #a57e42;
 }
 .composer {
-  background: #fffef9;
   border-color: #b9c8ad;
   box-shadow: 0 8px 30px -22px #6c543a66;
 }
@@ -182,13 +194,10 @@
   font-size: 15px;
 }
 .composer textarea::placeholder {
-  color: #697660;
+  color: #59634d;
 }
 .composer-options .ant-select {
   font-size: 12px;
-}
-.composer-options .ant-select:first-child {
-  background: #e8eedf;
 }
 .composer-footnote {
   color: #56664c;
@@ -282,7 +291,7 @@
 }
 .chat-main .composer-section {
   position: sticky;
-  background: linear-gradient(180deg, rgba(248, 246, 239, 0.92), #f8f6ef 20%);
+  background: linear-gradient(180deg, #f2ebdbeb, var(--paper) 20%);
   z-index: 3;
 }
 .mode-explanation {

@@ -1,0 +1,195 @@
+.compare-desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(296px, 34%);
+  gap: 18px;
+  align-items: start;
+}
+.compare-pick .knowledge-section-head h2 small {
+  margin-inline-start: 8px;
+  font: 400 14px/1.3 "Microsoft YaHei", sans-serif;
+  color: var(--knowledge-secondary);
+}
+.compare-filter { margin: 15px 0 5px; }
+.compare-pick ul { max-height: 55vh; overflow: auto; }
+.compare-pick li { display: flex; align-items: center; gap: 14px; padding-inline: 8px; }
+.compare-pick li:hover { background: #eee6d2; }
+.compare-pick li.compare-chosen { background: #e7ead4; }
+.compare-pick .ant-checkbox-wrapper {
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  padding: 15px 4px;
+  gap: 6px;
+  color: var(--ink);
+}
+.compare-pick .ant-checkbox-label { min-width: 0; }
+.compare-pick .knowledge-source-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  flex: none;
+  font-size: 12px;
+  text-decoration: none;
+  color: var(--knowledge-secondary);
+}
+.compare-pick .knowledge-source-link:hover { color: var(--green); text-decoration: underline; }
+.compare-fields {
+  padding: 22px;
+  background: var(--sage-sheet);
+  border: 1px solid #c9cfb6;
+  border-radius: 12px;
+  min-width: 0;
+}
+.compare-fields h2 { margin: 0; font: 600 21px/1.4 var(--knowledge-serif); }
+.compare-options {
+  display: grid;
+  gap: 2px 9px;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  margin: 13px 0;
+}
+.compare-options .ant-checkbox-wrapper { min-height: 36px; align-items: center; }
+.compare-options .ant-checkbox-label { padding-inline-end: 0; }
+.compare-fields form { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
+.compare-fields form :is(.ant-input,.ant-btn), .compare-fields > .ant-btn:disabled {
+  background: var(--sage-field);
+  border-color: var(--sage-line);
+}
+.compare-fields form .ant-input:is(:hover,:focus) { border-color: #526f50; }
+.compare-fields > .ant-btn { width: 100%; margin-top: 16px; }
+.compare-fields .knowledge-main-action.ant-btn-default:not(:disabled) { background: #c8d9b8; border-color: #879f78; }
+.compare-fields .knowledge-main-action.ant-btn-default:not(:disabled):hover { background: #bcd0aa; }
+.compare-fields .ant-checkbox:not(.ant-checkbox-checked) .ant-checkbox-inner { background: var(--sage-field); }
+.compare-fields p {
+  margin: 14px 0;
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--knowledge-secondary);
+}
+.compare-fields .knowledge-error { color: #8d3428; }
+.compare-results { container: compare / inline-size; padding-bottom: 19px; }
+.compare-results:focus { outline: none; }
+.compare-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0;
+}
+.compare-toolbar > span, .compare-notice {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--knowledge-secondary);
+}
+.compare-toolbar .ant-btn-text { padding-inline: 4px; color: var(--green); }
+.compare-notice { margin: 0 0 12px; }
+.comparison-table {
+  border: 1px solid var(--knowledge-rule);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.comparison-table table { width: 100%; table-layout: fixed; border-spacing: 0; text-align: left; line-height: 1.65; }
+.comparison-table tr + tr > *, .comparison-table tbody tr:first-child > * { border-top: 1px solid var(--knowledge-rule); }
+.comparison-table tr > * + * { border-inline-start: 1px solid var(--knowledge-rule); }
+.comparison-table th { width: 108px; background: #efe6ce; font-size: 14px; font-weight: 600; padding: 13px; }
+.comparison-table thead th { background: var(--sage-sheet); color: #37553a; }
+.comparison-table thead th:not(:first-child) { width: auto; font: 600 17px/1.55 var(--knowledge-serif); }
+.comparison-table td { vertical-align: middle; font-size: 14px; padding: 0; }
+.compare-small-name { display: none; }
+.comparison-table button, .compare-missing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  width: 100%;
+  padding: 11px 13px;
+  min-height: 48px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.comparison-table button .anticon { color: var(--green); font-size: 13px; opacity: 0; }
+.comparison-table button:is(:hover, :focus-visible) { background: #e9ead4; }
+.comparison-table button:is(:hover, :focus-visible) .anticon { opacity: 1; }
+.comparison-table button:focus-visible { outline: 2px solid var(--green); outline-offset: -3px; }
+.comparison-table .compare-due button { color: #35583b; font-weight: 600; font-variant-numeric: tabular-nums; }
+.compare-missing { color: #76674b; font-size: 13px; }
+.reader-modal .ant-modal-container, .reader-modal .ant-modal-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.reader-modal .ant-modal-body { gap: 14px; }
+.compare-reader-head { display: grid; gap: 6px; flex-shrink: 0; }
+.compare-reader-head strong, .compare-reader-footer > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compare-reader-footer { flex-shrink: 0; }
+.compare-reader-head span { color: var(--knowledge-secondary); font-size: 13px; }
+.reader-location { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; justify-content: space-between; }
+.reader-moves { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
+.reader-moves .ant-btn { width: 34px; height: 34px; }
+.reader-moves .anticon { color: var(--green); }
+.compare-reader-footer .ant-btn-link { padding-inline: 0; }
+.compare-reader {
+  min-height: 96px;
+  padding: 16px;
+  color: var(--ink);
+  max-height: 48dvh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 2;
+  background: #eae2cb;
+  border: 1px solid var(--knowledge-rule);
+  border-radius: 8px;
+}
+.compare-reader mark { background: #ceddaf; color: #1d4329; border-bottom: 1px solid #668353; }
+.compare-reader:focus-visible { outline: 2px solid var(--green); }
+@media (max-width: 480px) {
+  .reader-modal .ant-modal-container { padding-inline: 16px; }
+  .reader-modal .ant-modal-body { gap: 10px; }
+  .compare-reader-footer > span { flex-basis: 100%; min-width: 0; }
+  .compare-reader-footer .knowledge-main-action { padding-inline: 10px; }
+  .compare-reader { padding: 12px; }
+  .compare-reader-footer .knowledge-main-action { margin-left: auto; }
+}
+@media (max-width: 1040px) {
+  .compare-desk { grid-template-columns: minmax(0,1fr); gap: 14px; }
+  .compare-fields { padding: 18px; }
+  .compare-options { grid-template-columns: repeat(auto-fit, minmax(100px,1fr)); }
+}
+@container compare (max-width: 720px) {
+  .comparison-table, .comparison-table tbody, .comparison-table tr, .comparison-table th,
+  .comparison-table table, .comparison-table td { display: block; }
+  .comparison-table thead { display: none; }
+  .comparison-table tbody th { width: 100%; background: var(--sage-sheet); }
+  .comparison-table tr > * + * { border-inline-start: 0; }
+  .comparison-table tbody tr:first-child th { border-top: 0; }
+  .comparison-table tbody th { padding-block: 7px; }
+  .comparison-table td { display: grid; grid-template-columns: 34% minmax(0,1fr); align-items: center; }
+  .comparison-table .compare-small-name { display: block; text-wrap: balance; font-size: 13px; font-weight: 400; color: #65532e; padding: 5px 0 5px 10px; }
+  .comparison-table button, .comparison-table .compare-missing { padding: 9px 10px; }
+  .comparison-table button .anticon { display: none; }
+  .compare-toolbar .compare-help { display: none; }
+  .compare-toolbar .ant-btn { padding-inline: 8px; font-size: 13px; }
+  .compare-toolbar .ant-btn-text { padding-inline: 0; }
+}
+@media (hover: none) {
+  .comparison-table button > span:first-child { text-decoration: underline dotted #98a78b; text-underline-offset: 4px; }
+}
+@media (max-width: 425px) {
+  .compare-pick .knowledge-section-head { gap: 6px; }
+  .compare-pick .knowledge-section-head h2 { font-size: 16px; }
+  .compare-pick .knowledge-section-head h2 small { font-size: 12px; margin-inline-start: 2px; }
+  .compare-pick .knowledge-section-head .ant-btn { padding-inline: 10px; }
+  .compare-pick li { padding-inline: 3px; }
+  .compare-options .ant-checkbox-wrapper { min-height: 41px; }
+}

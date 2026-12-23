@@ -1,6 +1,6 @@
 .planning-modal .ant-modal-mask { background: #3c35264d; }
 .planning-modal .ant-modal-container {
-  background: linear-gradient(140deg, #fbf6e9, #efe6ce);
+  background: linear-gradient(140deg, var(--sheet), #efe6ce);
   border: 1px solid #d4c9ac;
   border-radius: 14px;
   box-shadow: 0 24px 66px #3c352630;
@@ -9,7 +9,6 @@
 }
 .planning-modal .ant-modal-header { background: transparent; }
 .planning-modal .ant-modal-title, .planning-detail h3 { color: #344736; }
-.planning-modal :is(.ant-input, .ant-input-number) { background: #fffcf4c9; }
 .planning-library { display: flex; gap: 12px; align-items: center; margin: 16px 0; color: #545941; }
 .planning-library .ant-select { min-width: 140px; }
 .planning-form, .planning-list, .planning-detail { display: grid; gap: 13px; min-width: 0; }
@@ -138,11 +137,11 @@
   border: 1px solid #d2be9b;
   border-top: 3px solid #a47055;
   border-radius: 4px;
-  background: #fffaee;
+  background: #f3e7c9;
   box-shadow: 0 3px 10px #5f4b3216;
   animation: capsule-unfold 200ms ease-out both;
 }
-.capsule-paper--snapshot { border-top-color: #7c926a; background: #faf9ed; }
+.capsule-paper--snapshot { border-top-color: #7c926a; background: #e5ead1; }
 .capsule-paper-heading { display: flex; align-items: center; gap: 13px; color: #5c4a34; font-size: 14px; }
 .capsule-paper :is(h3, p) { margin: 0; }
 .capsule-paper h3 { font-size: 18px; color: #304536; }

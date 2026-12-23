@@ -10,15 +10,47 @@ import "./conversation-drawer.css";
 import "./memory.css";
 import "./select.css";
 
-ReactDOM.createRoot(document.getElementById("root")!).render(
-  <React.StrictMode>
+const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+function subscribeMotion(update: () => void) {
+  reduced.addEventListener("change", update);
+  return () => reduced.removeEventListener("change", update);
+}
+
+const fieldStates = {
+  hoverBorderColor: "#798b65",
+  activeBorderColor: "#526f50",
+  activeShadow: "0 0 0 2px #637e5633",
+};
+
+function Root() {
+  // Disable Ant's motion lifecycle too. CSS alone suppresses the animation-end event.
+  const reduceMotion = React.useSyncExternalStore(subscribeMotion, () => reduced.matches);
+  return (
     <ConfigProvider
       locale={zhCN}
       select={{ className: "qiyu-select", classNames: { popup: { root: "qiyu-select-menu" } } }}
       theme={{
         token: {
+          motion: !reduceMotion,
           colorPrimary: "#356451",
           colorText: "#253b31",
+          // Shared by Ant controls and native fields through --ant-color-*.
+          colorBgContainer: "#e9e0cb",
+          colorBgContainerDisabled: "#e4ddcb",
+          colorBgElevated: "#f2ead6",
+          colorBgLayout: "#f2ebdb",
+          colorBorder: "#b6a889",
+          colorBorderSecondary: "#d4c9ac",
+          colorTextPlaceholder: "#62634f",
+          colorTextDisabled: "#716f5b",
+          colorSuccess: "#355f41",
+          colorSuccessBg: "#d5e2c7",
+          colorInfoBg: "#e2ead8",
+          colorInfoBorder: "#b3c5a8",
+          colorWarningBg: "#f3e3bc",
+          colorErrorBg: "#f2dfcf",
+          colorErrorBorder: "#dbb59d",
+          colorSplit: "#d7cbb0",
           fontFamily: '"Microsoft YaHei", "PingFang SC", sans-serif',
           borderRadius: 10,
           controlHeight: 40,
@@ -35,24 +67,25 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             defaultActiveColor: "#294632",
             defaultShadow: "none",
           },
-          Modal: { contentBg: "#fcfcf8" },
-          Select: { optionSelectedBg: "#e6eee6" },
+          Input: fieldStates,
+          InputNumber: { ...fieldStates, handleFontSize: 11, colorIcon: "#52674e" },
+          Select: { ...fieldStates, optionSelectedBg: "#d9e0c8" },
+          Switch: { handleBg: "#eeecd4" },
+          Segmented: {
+            trackBg: "#e7dfc9",
+            trackPadding: 4,
+            itemSelectedBg: "#c9d9b9",
+            itemSelectedColor: "#294831",
+            itemHoverBg: "#dce1c8",
+          },
           DatePicker: {
-            colorBgContainer: "#e9e0cb",
-            colorBgElevated: "#f2ead6",
-            colorBorder: "#bfb193",
+            ...fieldStates,
             colorPrimary: "#48684f",
             colorLink: "#48684f",
             colorLinkHover: "#34543d",
             colorLinkActive: "#34543d",
             colorText: "#354835",
-            colorTextPlaceholder: "#666c58",
-            colorTextDisabled: "#8b8878",
             colorTextQuaternary: "#7d786b",
-            colorSplit: "#d7cbb0",
-            hoverBorderColor: "#7e906b",
-            activeBorderColor: "#7e906b",
-            activeShadow: "0 0 0 2px #7e906b30",
             cellHoverBg: "#e5dcc4",
             cellBgDisabled: "transparent",
             cellHeight: 30,
@@ -67,5 +100,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
         <App />
       </AntApp>
     </ConfigProvider>
-  </React.StrictMode>,
-);
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")!).render(<React.StrictMode><Root /></React.StrictMode>);

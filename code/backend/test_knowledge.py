@@ -106,6 +106,56 @@ def test_deadlines_from_relevant_notice_and_checkable_resume_sources(db):
     assert '一等奖' in awards[0]['quote']
 
 
+def test_two_deadlines_in_one_line_do_not_share_the_action():
+    registration = ('报名', date(2027, 3, 10), '')
+    submission = ('作品提交', date(2027, 3, 25), '')
+    for excerpt in [
+        '请于2027年3月10日前完成报名，请于3月25日前上传作品。',
+        '请于2027年3月10日前完成报名并于2027年3月25日前上传作品。',
+        '报名截止：2027年3月10日，初赛作品提交截止：2027年3月25日。',
+        '报名时间：2027年3月1日至3月10日。报名成功后，请于3月25日前上传作品。',
+        '报名时间：2027年3月1日至10日。作品提交截止为3月25日。',
+        '报名截止时间为2027年3月10日，后续请于3月25日前上传作品。',
+    ]:
+        assert list(knowledge._deadline_entries(excerpt)) == [registration, submission]
+    text = '报名开始时间改为2027年3月3日，截止时间为2027年3月10日。'
+    assert list(knowledge._deadline_entries(text)) == [registration]
+
+
+def test_short_dates_do_not_cross_years_or_redacted_passages():
+    assert not list(knowledge._deadline_entries('报名时间：2027年2月1日至30日。'))
+    assert not list(knowledge._deadline_entries('报名时间：2027年3月28日至2日。'))
+    text = ('报名截止：2026年12月29日。请于1月4日前提交作品。\n'
+            '报名截止：2027年3月10日。\n…\n请于3月25日前提交作品。')
+    assert list(knowledge._deadline_entries(text)) == [
+        ('报名', date(2026, 12, 29), ''), ('报名', date(2027, 3, 10), ''),
+    ]
+
+
+def test_date_corrections_replace_only_the_superseded_stage():
+    for notice in (
+        '报名截止时间为2026年12月22日17:00，现变更至2026年12月26日17:30。',
+        '原定报名截止2026年12月22日17:00（北京时间），延期至2026年12月26日17:30。',
+        '报名截止时间从2026年12月22日调整至2026年12月26日下午5点半。',
+        '报名截止时间从2026年12月22日改为2026年12月26日（周六）17:30。',
+        '报名截止：2026年12月22日。现延长至2026年12月26日17:30。',
+    ):
+        assert list(knowledge._deadline_entries(notice)) == [('报名', date(2026, 12, 26), ' 17:30')]
+    unchanged = '报名截止：2026年12月22日，作品提交延期至2026年12月26日17:00。'
+    assert list(knowledge._deadline_entries(unchanged)) == [
+        ('报名', date(2026, 12, 22), ''), ('作品提交', date(2026, 12, 26), ' 17:00')]
+    assert not list(knowledge._deadline_entries('报名开始时间从2026年12月22日延期至2026年12月26日。'))
+
+
+def test_weekday_half_hour_and_adjacent_deadlines_in_a_flattened_table():
+    for space in (' ', '、', '\t'):
+        text = f'报名截止：2026年12月22日（星期二）下午5点半{space}作品上传截止：2026年12月25日18:00。'
+        assert list(knowledge._deadline_entries(text)) == [
+            ('报名', date(2026, 12, 22), ' 17:30'), ('作品提交', date(2026, 12, 25), ' 18:00')]
+        assert list(knowledge._deadline_entries(f'报名截止：2026年12月22日{space}作品截止：12月25日。')) == [
+            ('报名', date(2026, 12, 22), ''), ('作品提交', date(2026, 12, 25), '')]
+
+
 def test_evidence_never_passes_a_private_detail_in_excerpt(db):
     upload(db, 'one', '建模竞赛', 'notice',
            '建模竞赛通知\n提交截止2026年12月12日\n手机号13800000000\n'

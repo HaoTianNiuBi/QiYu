@@ -32,6 +32,8 @@ export type LibraryExport = {
     entries: { day: string; status: string; outcome: string; amount: number | null; sources: { quote: string }[] }[];
   }[];
   decisions: Decision[];
+  agenda?: import("./Agenda").AgendaItem[];
+  pageWatches?: (import("./daily").WatchSummary & { url: string; previousText: string; currentText: string })[];
   capsules: (Pick<CapsuleDetail, "title" | "versions"> & {
     attachments: { id: string; name: string; mime: string; base64: string }[];
   })[];
@@ -147,6 +149,19 @@ function markdown(data: LibraryExport, conversations: ReturnType<typeof collectC
       lines.push(`- ${entry.day} · ${outcome} · ${statusLabels[entry.status] || entry.status}`);
       for (const source of entry.sources) if (source.quote) lines.push("", quote(source.quote), "");
     }
+  }
+  section("日程（北京时间）");
+  for (const item of data.agenda ?? []) {
+    const deadline = item.deadline ? "，截止 " + item.deadline.replace("T", " ") : "";
+    lines.push(`- [${item.done ? "x" : " "}] ${item.start.replace("T", " ")} 至 ${item.end.slice(11)} · ${escape(item.title)}${deadline}`);
+  }
+  if (data.pageWatches?.length) section("网页关注");
+  for (const watch of data.pageWatches ?? []) {
+    const frequency = watch.intervalHours ? "每 " + watch.intervalHours + " 小时" : "仅手动";
+    lines.push("### " + escape(watch.title), quote(watch.url), "", frequency + " · " + timestamp(watch.checkedAt));
+    if (watch.error) lines.push(quote(watch.error));
+    if (watch.previousText) lines.push("", "**变更前**", quote(watch.previousText));
+    lines.push("", "**最近保存的正文**", quote(watch.currentText), "");
   }
   section("决策复盘");
   for (const decision of data.decisions) {

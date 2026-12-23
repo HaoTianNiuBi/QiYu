@@ -51,12 +51,12 @@ export default function ModelSettings({ open, onStatus, apiKey, onApiKeyChange: 
   }
   return <section className="model-settings" aria-label="模型与联网设置">
     <div className="model-settings-heading"><strong>DeepSeek</strong>
-      <Tag color={status?.configured ? "green" : undefined}>
+      <Tag color={status?.configured ? "success" : undefined}>
         {status?.configured ? "Key 已配置" : "待配置 Key"}
       </Tag>
     </div>
     <div className="model-name">{status?.model || "deepseek-flash"}</div>
-    {status?.keyEditable === false ? <p className="model-name">API Key 由部署端配置</p> : <>
+    {!status || status.keyEditable === false ? <p className="model-name">API Key 由部署端配置</p> : <>
     <label className="input-label" htmlFor="deepseek-api-key">API Key</label>
     <div className="model-key-input">
       <Input.Password id="deepseek-api-key" value={apiKey}
@@ -73,7 +73,7 @@ export default function ModelSettings({ open, onStatus, apiKey, onApiKeyChange: 
     </Space>
     {result && <p className={error ? "model-result error" : "model-result"} role="status">{result}</p>}
     <Collapse ghost size="small" items={[{key: "help", label: "配置方法", children: <>
-      {status?.keyEditable !== false && <p>输入 Key → 保存 Key → 测试连接，无需重启。Key 保存在本机后端配置。</p>}
+      {status && status.keyEditable !== false && <p>输入 Key → 保存 Key → 测试连接，无需重启。Key 保存在本机后端配置。</p>}
       <p>对话会将当前段内容与获准记忆发送给 DeepSeek；连接测试只发送“请只回复 OK”。</p>
     </>}]} />
   </section>;

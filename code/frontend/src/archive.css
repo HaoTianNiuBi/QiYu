@@ -1,5 +1,4 @@
 .archive-page {
-  --archive-paper: #f8f4e9;
   --archive-ink: #344332;
   --archive-muted: #64604e;
   --archive-rule: #d8cdb7;
@@ -145,7 +144,7 @@
   z-index: -1;
   inset: 0;
   background:
-    radial-gradient(ellipse at 52% 28%, #fffbef 8%, #fdf5e6bb 48%, transparent 77%),
+    radial-gradient(ellipse at 52% 28%, #f5ebd1 8%, #f2e6cfbb 48%, transparent 77%),
     linear-gradient(122deg, #d6b78a57, #f7ecd5d9 38%, #e8d4b3d9 75%, #d6bc97ae),
     url('/assets/scene/archive-branch-warm.png') center bottom / cover;
   animation: archive-paper-in .82s ease both;
@@ -373,20 +372,12 @@
   overflow: auto;
   border: 1px solid #cdbb98;
   border-radius: 15px 6px 15px 6px;
-  background: radial-gradient(ellipse at 18% 2%, #fbf5e6, transparent 76%), #efe2ca;
+  background: radial-gradient(ellipse at 18% 2%, #f6edd8, transparent 76%), #efe2ca;
   box-shadow: 0 20px 62px #60472542;
 }
 .archive-form-modal .ant-modal-header { background: transparent; }
 .archive-form-modal .ant-modal-title { color: #384532; }
 .archive-form-modal .ant-modal-close { color: #75644d; }
-.archive-form-modal .archive-form :is(.ant-input, .ant-input-number, .ant-select) {
-  background: #fbf4e6cc;
-  border-color: #cfbd9d;
-}
-.archive-form-modal .archive-form :is(.ant-input, .ant-input-number, .ant-select):focus-within {
-  border-color: #8a8b68;
-  box-shadow: 0 0 0 2px #8a8b6828;
-}
 .archive-form-modal .ant-input-number-group-addon {
   background: #e9dcc3;
   border-color: #cfbd9d;

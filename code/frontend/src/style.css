@@ -1,13 +1,17 @@
 :root {
   font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
   color: #253b31;
-  background: #f9faf6;
+  background: var(--paper);
   font-synthesis: none;
   --ink: #253b31;
   --green: #356451;
   --muted: #66766b;
   --line: #e0e6dc;
-  --paper: #f8f6ef;
+  --paper: #f2ebdb;
+  --sheet: #f7f0dd;
+  --sage-sheet: #ebeedc;
+  --sage-field: #dfe6cf;
+  --sage-line: #a4b393;
   --button-bg: #e9e0cb;
   --button-border: #bfb193;
   --button-hover-bg: #e2d7be;
@@ -25,6 +29,29 @@ input,
 textarea {
   font: inherit;
 }
+/* Native controls share the form palette. Borderless editors keep their own paper. */
+:where(input, textarea, select) {
+  background-color: var(--ant-color-bg-container, var(--button-bg));
+  border-color: var(--ant-color-border, var(--button-border));
+  color: var(--ink);
+  accent-color: var(--green);
+}
+:where(input, textarea)::placeholder {
+  color: var(--ant-color-text-placeholder, #62634f);
+  opacity: 1;
+}
+:where(input, textarea):autofill {
+  box-shadow: inset 0 0 0 100vmax var(--ant-color-bg-container, var(--button-bg));
+  -webkit-text-fill-color: var(--ink);
+}
+:is(.conversation-drawer, .daily-aside, .sage-modal) {
+  --button-bg: var(--sage-field);
+  --button-border: var(--sage-line);
+  --button-hover-bg: #d3dec2;
+  --button-hover-border: #829471;
+  --button-active-bg: #ccdabc;
+}
+:where(button) { background-color: var(--button-bg); }
 button {
   cursor: pointer;
 }
@@ -49,7 +76,7 @@ button {
 button:hover:not(:disabled) {
   color: #214e39;
 }
-button:disabled {
+button:disabled:not(.ant-btn) {
   opacity: 0.5;
 }
 ::selection {
@@ -148,10 +175,7 @@ nav {
 .sidebar-tools {
   display: grid;
   gap: 4px;
-  max-height: 72px;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-gutter: stable;
+  grid-auto-rows: min-content;
 }
 .sidebar-tools .nav-item {
   height: 34px;
@@ -456,7 +480,7 @@ h1 > span {
 .composer {
   border: 1px solid #cdd8c4;
   border-radius: 14px;
-  background: #fffffc;
+  background: var(--sheet);
   box-shadow: 0 8px 26px -20px #657b4a40;
   transition:
     border-color 0.2s,
@@ -479,9 +503,6 @@ h1 > span {
   font-size: 14px;
   line-height: 1.8;
   color: #344f3a;
-}
-.composer textarea::placeholder {
-  color: #98a18f;
 }
 .composer-toolbar {
   padding: 9px 15px 13px 17px;
@@ -543,7 +564,7 @@ h1 > span {
   max-width: 200px;
 }
 .composer-options .ant-select:first-child {
-  background: #f0f4eb;
+  background: var(--sage-field);
   border-radius: 6px;
 }
 .toolbar-divider {

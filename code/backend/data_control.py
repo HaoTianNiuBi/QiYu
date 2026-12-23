@@ -7,6 +7,8 @@ from collections import defaultdict
 
 from fastapi import HTTPException
 
+import agenda
+import page_watch
 import planning
 import knowledge
 import opportunity_records
@@ -25,6 +27,7 @@ CREATE TABLE IF NOT EXISTS blocked_memory_sources(
 """
 
 WORKSPACE_TABLES = (
+    'agenda_items', 'page_watches',
     'backfill_items', 'backfill_jobs', 'challenges', 'closed_challenge_scopes',
     'tracker_sources', 'tracker_entries', 'tracker_goals', 'trackers',
     'cognitive_changes', 'archive_portraits', 'archive_portrait_corrections',
@@ -318,6 +321,8 @@ def export_library(c, who, bid, stamp, timeline, portrait):
         'messages': messages, 'memories': memories, 'timeline': timeline, 'portrait': portrait,
         'opportunityConditions': [opportunity_records.present(row) for row in opportunity_records.records(c, who, bid)
                                   if opportunity_records.sources(c, who, bid, row['source']).fetchone()],
+        'agenda': agenda.list_items(c, who, bid) if bid else [],
+        'pageWatches': page_watch.export_watches(c, who, bid) if bid else [],
         'knowledge': knowledge.export_library(c, who, bid) if bid else None,
         'trackers': trackers, 'capsules': capsules,
         'decisions': rows(c, 'SELECT * FROM decisions WHERE owner=? AND bid=? ORDER BY created,id', scope),

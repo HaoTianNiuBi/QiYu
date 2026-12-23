@@ -1,5 +1,6 @@
 import type { Library, Mode, WorkspaceData } from "./store";
 import type { LibraryExport } from "./data-export";
+import { requireLogin } from "./review";
 export type TurnRequest = {
   id: string;
   conversation: string;
@@ -164,7 +165,10 @@ async function checkedFetch(url: string, options: RequestInit = {}) {
     headers,
   });
   if (!response.ok) {
-    if (response.status === 401) session = undefined;
+    if (response.status === 401) {
+      session = undefined;
+      if (response.headers.get("X-Qiyu-Login") === "required") requireLogin();
+    }
     let detail = "本地服务暂不可用";
     try {
       const body = await response.json();
@@ -176,7 +180,7 @@ async function checkedFetch(url: string, options: RequestInit = {}) {
   }
   return response;
 }
-async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   return (await checkedFetch(url, options)).json();
 }
 const knowledgePath = (library: string, file?: string) => `/api/knowledge/${encodeURIComponent(library)}`
@@ -220,10 +224,10 @@ export async function writeArchive(
     method, body: JSON.stringify(data),
   });
 }
-export async function planningRequest<T>(library: string, path: string, method = "GET", data?: unknown) {
+export async function planningRequest<T>(library: string, path: string, method = "GET", data?: unknown, signal?: AbortSignal) {
   await connect();
   return request<T>(`/api/planning/${encodeURIComponent(library)}/${path}`, {
-    method, body: data === undefined ? undefined : JSON.stringify(data),
+    method, signal, body: data === undefined ? undefined : JSON.stringify(data),
   });
 }
 let session: Promise<WorkspaceData> | undefined;

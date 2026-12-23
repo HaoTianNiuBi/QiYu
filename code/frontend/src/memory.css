@@ -10,7 +10,7 @@
 .memory-card {
   padding: 18px 15px;
   margin: 14px 0;
-  background: #f9f7eb;
+  background: var(--sage-sheet);
   border: 1px solid #ccd7bd;
   border-radius: 12px;
 }
@@ -121,7 +121,7 @@
 .challenge-card,
 .followup-card {
   padding: 14px 18px;
-  background: rgba(249, 247, 235, 0.84);
+  background: #e9eddadf;
   border: 1px solid rgba(117, 141, 104, 0.42);
   border-radius: 14px;
   backdrop-filter: blur(5px);
@@ -138,7 +138,16 @@
 .backfill-form { display: grid; gap: 10px; }
 .sensitive-settings .privacy-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; min-height: 36px; }
 .privacy-row > .ant-switch { grid-column: 3; }
-.sensitive-settings .backfill-form { margin-top: 12px; padding: 12px; border: 1px solid #d7dfca; border-radius: 9px; background: rgba(255, 253, 246, 0.62); }
+.sensitive-settings .backfill-form {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #c1cdb1;
+  border-radius: 9px;
+  background: var(--sage-sheet);
+}
+.sage-modal .ant-modal-container { background: var(--sage-sheet); }
+.sage-modal .ant-input-outlined { background: var(--sage-field); border-color: var(--sage-line); }
+.sage-modal .ant-input-outlined:is(:hover, :focus) { background: var(--sage-field); border-color: #526f50; }
 .sensitive-settings .backfill-dates label { display: grid; justify-content: stretch; }
 .backfill-form p { margin: 0; }
 .backfill-form > .ant-btn { justify-self: start; }

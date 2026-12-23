@@ -24,6 +24,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 import deepseek_provider as deepseek
 import archive
+import agenda
+import page_watch
+import knowledge_compare
+import knowledge_search
+import daily_brief
+import knowledge_graph
 import data_control
 import knowledge
 import knowledge_impact
@@ -71,7 +77,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title='Qiyu local memory demo', version='0.9.2', lifespan=lifespan)
+app = FastAPI(title='Qiyu local memory demo', version='0.9.7', lifespan=lifespan)
 
 
 def uid(): return str(uuid.uuid4())
@@ -112,7 +118,8 @@ def db():
     );
     CREATE TABLE IF NOT EXISTS backfill_items(owner TEXT,job TEXT,source TEXT,PRIMARY KEY(owner,job,source));
     CREATE INDEX IF NOT EXISTS message_scope_date ON messages(owner,bid,created);
-    ''' + archive.SCHEMA + planning.SCHEMA + data_control.SCHEMA + opportunity_records.SCHEMA + knowledge.SCHEMA)
+    ''' + archive.SCHEMA + planning.SCHEMA + data_control.SCHEMA + opportunity_records.SCHEMA + knowledge.SCHEMA
+        + agenda.SCHEMA + page_watch.SCHEMA)
     try:
         conn.execute('BEGIN IMMEDIATE')
         yield conn
@@ -378,6 +385,9 @@ def set_permissions(body: PermissionInput, request: Request):
     with db() as c:
         data_control.require_workspace(c, who)
         values = body.model_dump()
+        if values != permissions(c, who):
+            # Other open tabs must discard excerpts authorized by the previous settings.
+            data_control.advance(c, who)
         c.execute('INSERT INTO settings VALUES(?,?) ON CONFLICT(owner) DO UPDATE SET value=excluded.value', (who, json.dumps(values)))
         for category, enabled in values.items():
             if not enabled:
@@ -1423,6 +1433,22 @@ def planning_scope(request, bid):
     with db() as c:
         library(c, who, bid)
         yield c, who
+
+
+agenda.register(app, planning_scope, data_control, allowed)
+page_watch.register(app, planning_scope, data_control)
+knowledge_compare.register(app, planning_scope, allowed)
+knowledge_search.register(app, planning_scope, permissions, categories)
+daily_brief.register(app, planning_scope, visible, allowed, lambda: now())
+
+
+@app.get('/api/knowledge/{bid}/graph')
+def read_knowledge_graph(bid: str, request: Request, response: Response):
+    response.headers['Cache-Control'] = 'private, no-store'
+    with planning_scope(request, bid) as (c, who):
+        access = permissions(c, who)
+        return knowledge_graph.build(c, who, bid, visible(c, who, bid),
+                                     lambda text: all(access.get(k, False) for k in categories(text)))
 
 
 class KnowledgeSchoolInput(BaseModel):

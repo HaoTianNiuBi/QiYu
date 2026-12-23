@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { version } from "../package.json";
+import { review, signOut } from "./review";
 import {
   App as AntApp,
   Button,
@@ -13,6 +14,7 @@ import {
   ArrowUpOutlined,
   PlusOutlined,
   HomeOutlined,
+  CalendarOutlined,
   MessageOutlined,
   FolderOutlined,
   SettingOutlined,
@@ -41,17 +43,25 @@ import { ChallengePrompt, ReminderCards } from "./MemoryWorkflows";
 import { actOnReminder, connect, eraseConversation, readWorkspaceDataState, sendTurn, extractionLabels, setConversationDeleted,
   readModelStatus, readPendingChallenge, leaveChallengeScope, resolveChallenge, useWorkspace } from "./api";
 import type { TurnRequest, ModelStatus, Challenge, ChallengeDecision, Memory, ReminderAction } from "./api";
+import { useDaily } from "./daily";
+import type { BriefItem } from "./daily";
+import type { TodayView } from "./Today";
+import type { KnowledgeView } from "./KnowledgePanel";
 import "./knowledge.css";
+
+const Today = lazy(() => import("./Today"));
 
 const ArchivePanel = lazy(() => import("./ArchivePanel"));
 const KnowledgePanel = lazy(() => import("./KnowledgePanel"));
 const knowledgeHash = "#knowledge";
 const legacyOpportunityHash = "#opportunities";
-type KnowledgeTarget = { library?: string | null; file?: string; school?: boolean };
+type KnowledgeTarget = { library?: string | null; file?: string; school?: boolean; view?: KnowledgeView | TodayView };
 
-function knowledgeRoute() {
-  if (location.hash !== knowledgeHash && location.hash !== legacyOpportunityHash) return undefined;
-  return (history.state?.qiyuKnowledge as KnowledgeTarget | undefined) ?? {};
+function knowledgeRoute(): KnowledgeTarget | undefined {
+  const view = location.hash === legacyOpportunityHash ? "knowledge" : location.hash.slice(1);
+  if (view !== "knowledge" && view !== "graph" && view !== "compare"
+      && view !== "today" && view !== "agenda" && view !== "watch") return undefined;
+  return { ...history.state?.qiyuKnowledge as KnowledgeTarget | undefined, view };
 }
 
 function Mark({ small = false }: { small?: boolean }) {
@@ -118,6 +128,12 @@ export default function App() {
   const chat = state.conversations.find((c) => c.id === activeId);
   const typingText = replyPreview?.conversation === activeId ? replyPreview.text : "";
   const currentScope = chat ? chat.library : scope;
+  const view = knowledgeTarget?.view;
+  const todayOpen = view === "today" || view === "agenda" || view === "watch";
+  const pageScope = knowledgeOpen
+    ? (state.libraries.find(l => l.id === (knowledgeTarget?.library ?? currentScope))?.id ?? null)
+    : currentScope;
+  const pageLibrary = state.libraries.find(l => l.id === pageScope);
   const currentMode = chat?.mode || mode;
   const segment = chat?.entries.filter((entry) => entry.role === "divider").at(-1)?.id || chat?.id;
   const challenge = pendingChallenge?.segment === segment && pendingChallenge?.library === currentScope
@@ -148,23 +164,27 @@ export default function App() {
       setShowDeleted(false);
       setPlanningView(undefined);
       setArchivePanel(undefined);
-      if (location.hash === "#archive") history.replaceState(null, "", location.pathname + location.search);
+      setKnowledgeTarget(undefined);
+      if (location.hash === "#archive" || knowledgeRoute()) history.replaceState(null, "", location.pathname + location.search);
     }
     refreshMemory();
   }, [refreshMemory]);
   const syncWorkspaceData = useCallback(() => {
     void readWorkspaceDataState().then(applyDataChanges).catch(() => {});
   }, [applyDataChanges]);
+  const daily = useDaily(!archiveOpen && (todayOpen || (!chat && !knowledgeOpen)) ? pageLibrary : undefined,
+    workspaceData.current?.workspace, memoryRevision, syncWorkspaceData);
   useEffect(() => {
     const restoreRoute = () => {
       if (location.hash === legacyOpportunityHash) history.replaceState(null, "", knowledgeHash);
       setKnowledgeTarget(knowledgeRoute());
+      if (knowledgeRoute()) window.scrollTo({top: 0});
       if (location.hash === "#archive") {
         const previous = history.state?.qiyuArchive as typeof archivePanel;
         setArchivePanel(previous || { library: currentScope, tab: "profile" });
       } else {
         setArchivePanel(undefined);
-        if (location.hash !== knowledgeHash)
+        if (!knowledgeRoute())
           requestAnimationFrame(() => archiveTrigger.current?.focus({ preventScroll: true }));
       }
     };
@@ -243,10 +263,11 @@ export default function App() {
   function newChat() {
     if (busy) return;
     leaveKnowledge();
+    setScope(pageScope);
     const empty = state.conversations.find(
       (c) =>
         c.entries.length === 0 &&
-        c.library === currentScope &&
+        c.library === pageScope &&
         c.mode === currentMode,
     );
     const id = empty?.id || uid();
@@ -254,7 +275,7 @@ export default function App() {
       const conversation: Conversation = {
         id,
         title: "新对话",
-        library: currentScope,
+        library: pageScope,
         mode: currentMode,
         entries: [],
         updated: Date.now(),
@@ -279,6 +300,11 @@ export default function App() {
   }
   async function changeScope(value: string, labelOverride?: string) {
     const id = value === "none" ? null : value;
+    if (knowledgeOpen) {
+      if (id) openKnowledge(id, { view });
+      else { goHome(); setScope(null); }
+      return;
+    }
     if (chat && chat.library !== id && segment && chat.entries.some((entry) => entry.role === "user")) {
       setBusy(true);
       try {
@@ -539,16 +565,30 @@ export default function App() {
     setHighlight(memoryId);
     setLedgerOpen(true);
   }
-  function openKnowledge(library?: string | null, detail?: Pick<KnowledgeTarget, "file" | "school">) {
+  function openKnowledge(library?: string | null, detail?: Omit<KnowledgeTarget, "library">) {
     setMobile(false);
     setAllChats(false);
     const target: KnowledgeTarget = { library, ...detail };
-    if (location.hash !== knowledgeHash) history.pushState({ qiyuKnowledge: target }, "", knowledgeHash);
-    else history.replaceState({ qiyuKnowledge: target }, "", knowledgeHash);
+    const hash = detail?.view ? "#" + detail.view : knowledgeHash;
+    if (!chat && library) setScope(library);
+    if (location.hash !== hash) history.pushState({ qiyuKnowledge: target }, "", hash);
+    else history.replaceState({ qiyuKnowledge: target }, "", hash);
+    window.scrollTo({top: 0});
     setKnowledgeTarget(target);
   }
+  function openToday(library = pageScope, view: TodayView = "today") {
+    openKnowledge(library, {view});
+  }
+  function openBriefSource(item: BriefItem) {
+    if (item.kind === "deadline") openKnowledge(pageScope, {file: item.id});
+    if (item.kind === "tracker") openArchive(pageScope, "tracking");
+    if (item.kind === "followup") openLedger(pageScope, item.id);
+    if (item.kind === "decision" || item.kind === "capsule")
+      setPlanningView({kind: item.kind === "decision" ? "decisions" : "capsules",
+        library: pageScope, id: item.id, version: item.version});
+  }
   function leaveKnowledge() {
-    if (location.hash === knowledgeHash) history.pushState(null, "", location.pathname + location.search);
+    if (knowledgeRoute()) history.pushState(null, "", location.pathname + location.search);
     setKnowledgeTarget(undefined);
   }
   function openArchive(library = currentScope, tab: ArchiveTab = "profile") {
@@ -678,8 +718,13 @@ export default function App() {
           <HomeOutlined />
           我的空间
         </button>
-        <button className={knowledgeOpen ? "nav-item active" : "nav-item"}
-          aria-current={knowledgeOpen ? "page" : undefined} onClick={() => openKnowledge()} disabled={busy}>
+        <button className={todayOpen ? "nav-item active" : "nav-item"}
+          aria-current={todayOpen ? "page" : undefined} onClick={() => openToday()} disabled={busy}>
+          <CalendarOutlined aria-hidden="true" />
+          今日安排
+        </button>
+        <button className={knowledgeOpen && !todayOpen ? "nav-item active" : "nav-item"}
+          aria-current={knowledgeOpen && !todayOpen ? "page" : undefined} onClick={() => openKnowledge(pageScope)} disabled={busy}>
           <FileTextOutlined aria-hidden="true" />
           个人知识库
         </button>
@@ -696,15 +741,15 @@ export default function App() {
           全部对话<span className="count">{state.conversations.length}</span>
         </button>
         <div className="sidebar-tools" role="group" aria-label="空间工具" tabIndex={0}>
-          <button className="nav-item memory-ledger-nav" onClick={() => openLedger()}>
+          <button className="nav-item memory-ledger-nav" onClick={() => openLedger(pageScope)}>
             <FolderOutlined />
             记忆台账
           </button>
-          <button className="nav-item" onClick={() => openArchive()} disabled={busy}>
+          <button className="nav-item" onClick={() => openArchive(pageScope)} disabled={busy}>
             <BookOutlined />
             档案
           </button>
-          <button className="nav-item" disabled={busy} onClick={() => { setMobile(false); setPlanningView({ kind: "capsules", library: currentScope }); }}>
+          <button className="nav-item" disabled={busy} onClick={() => { setMobile(false); setPlanningView({ kind: "capsules", library: pageScope }); }}>
             <ClockCircleOutlined />
             时间胶囊
           </button>
@@ -726,7 +771,7 @@ export default function App() {
         {state.libraries.map((l) => (
           <div
             key={l.id}
-            className={"library-row " + (currentScope === l.id ? "chosen" : "")}
+            className={"library-row " + (pageScope === l.id ? "chosen" : "")}
           >
             <button
               disabled={busy}
@@ -749,7 +794,7 @@ export default function App() {
           </div>
         ))}
         <button
-          className={"no-memory " + (currentScope === null ? "chosen" : "")}
+          className={"no-memory " + (pageScope === null ? "chosen" : "")}
           onClick={() => changeScope("none")}
           disabled={busy}
         >
@@ -772,8 +817,10 @@ export default function App() {
       <div className="sidebar-bottom">
         <div className="version-note">
           <span className="status-dot" />
-          本地体验版{" "}
-          <span>v{version}</span>
+          {review ? <>评审版 v{version}
+            <button type="button" className="review-signout"
+              onClick={() => void signOut().catch(() => message.error("退出失败，请联网后重试。"))}>退出登录</button>
+          </> : <>本地体验版 <span>v{version}</span></>}
         </div>
         <button
           className="profile"
@@ -833,7 +880,7 @@ export default function App() {
             </button>
             <span>我的空间</span>
             <span className="slash">/</span>
-            <strong>{knowledgeOpen ? "个人知识库" : chat ? "对话" : "今日"}</strong>
+            <strong>{todayOpen ? "今日安排" : knowledgeOpen ? "个人知识库" : chat ? "对话" : "今日"}</strong>
           </div>
           {!knowledgeOpen && <div className="scene-tools">
             <button
@@ -850,9 +897,25 @@ export default function App() {
           </div>}
         </header>
         <main id="main" ref={mainContent} tabIndex={-1} className={knowledgeOpen ? "main knowledge-main" : chat ? "main chat-main" : "main home-main"}>
-          {knowledgeOpen ? <Suspense fallback={<p role="status">正在打开个人知识库…</p>}>
+          {knowledgeOpen && !pageLibrary ? <div className="knowledge-page">
+            <header className="knowledge-page-header"><h1>{todayOpen ? "今日安排" : "个人知识库"}</h1>
+              <label className="knowledge-library-choice"><span>先选择记忆库</span>
+                <Select aria-label="选择记忆库" placeholder="选择记忆库" onChange={id => changeScope(id)}
+                  options={state.libraries.map(l => ({label: l.name, value: l.id}))} />
+              </label></header>
+          </div> : todayOpen ? <Suspense fallback={<p role="status">正在打开今日安排…</p>}>
+            {!pageLibrary ? <p>先新建一个记忆库。</p> : !workspaceData.current ? <p role="status">
+              正在连接本地服务。如果长时间没有响应，请检查服务并刷新页面。</p> :
+              <Today key={JSON.stringify([workspaceData.current.workspace, pageLibrary.id])} daily={daily}
+                library={pageLibrary} libraries={state.libraries} view={view}
+                onView={openToday} onSource={openBriefSource} onDone={id => updateReminder(id,"done")}
+                onKnowledge={school => openKnowledge(pageLibrary.id, {school})}
+                onMemory={id => openLedger(pageLibrary.id, id)} onChanged={syncWorkspaceData} />}
+          </Suspense> : knowledgeOpen ? <Suspense fallback={<p role="status">正在打开个人知识库…</p>}>
             <KnowledgePanel key={JSON.stringify(knowledgeTarget)} libraries={state.libraries}
-              initialLibrary={knowledgeTarget?.library ?? currentScope} initialFile={knowledgeTarget?.file}
+              initialLibrary={pageScope} initialFile={knowledgeTarget?.file} view={view ?? "knowledge"}
+              onMemory={openLedger} onSchool={library => openKnowledge(library, { school: true })}
+              onView={(library, view) => openKnowledge(library, { view })}
               initialSchool={knowledgeTarget?.school} revision={memoryRevision} onChanged={syncWorkspaceData}
               onChat={(library) => { goHome(); setScope(library); requestAnimationFrame(() => field.current?.focus()); }} />
           </Suspense> : <>
@@ -860,7 +923,10 @@ export default function App() {
             <>
               <section className="welcome">
                 <div className="welcome-copy">
-                  <div className="welcome-date">一段属于你的时间</div>
+                  {daily.headline ? <button className="welcome-date welcome-today" onClick={() => openToday(pageScope, daily.headlineView)}
+                    title={daily.headline} disabled={busy}>
+                    <CalendarOutlined /><span>{daily.headline}</span><ArrowRightOutlined />
+                  </button> : <div className="welcome-date">一段属于你的时间</div>}
                   <h1>
                     有些话，
                     <br />
@@ -1240,7 +1306,7 @@ export default function App() {
         />
       </Modal>
       <Modal
-        title="你的本地空间"
+        title={review ? "你的评审空间" : "你的本地空间"}
         open={settings}
         onCancel={() => setSettings(false)}
         footer={<div className="capsule-actions">
@@ -1259,7 +1325,7 @@ export default function App() {
         </div>}
       >
         <p className="modal-copy">
-          当前空间绑定到这个浏览器。你可以在数据管理中导出记录。
+          {review ? "资料按浏览器分开保存，请使用演示资料。" : "当前空间绑定到这个浏览器。你可以在数据管理中导出记录。"}
         </p>
         <label className="input-label" htmlFor="display-name">
           希望怎么称呼你
@@ -1273,7 +1339,7 @@ export default function App() {
         <ModelSettings open={settings} onStatus={onModelStatus}
           apiKey={modelApiKey} onApiKeyChange={setModelApiKey} />
       </Modal>
-      {dataPanel && <DataPanel state={state} initialLibrary={currentScope} disabled={busy || changingConversation}
+      {dataPanel && <DataPanel state={state} initialLibrary={pageScope} disabled={busy || changingConversation}
         onChanged={applyDataChanges} onClose={() => setDataPanel(false)} />}
       <Drawer
         title={showDeleted ? "最近删除" : "全部对话"}
