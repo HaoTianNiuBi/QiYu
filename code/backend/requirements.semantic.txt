@@ -1,0 +1,5 @@
+# Local CPU inference on Python 3.14. Install after requirements.lock.txt.
+-c requirements.lock.txt
+numpy==2.5.5
+onnxruntime==1.32.0
+tokenizers==0.23.3

@@ -252,9 +252,9 @@ export async function register(libraries: Library[]) {
   );
   return headers;
 }
-type TurnEvent =
-  | { type: "text"; text: string }
-  | { type: "done"; result: TurnResult }
+type Packet<T, E extends {type: "text" | "step"}> =
+  | E
+  | { type: "done"; result: T }
   | { type: "error"; detail: string };
 
 export async function sendTurn(body: TurnRequest, libraries: Library[], onText: (text: string) => void) {
@@ -264,6 +264,20 @@ export async function sendTurn(body: TurnRequest, libraries: Library[], onText: 
     headers,
     body: JSON.stringify(body),
   });
+  return readPackets<TurnResult, {type: "text"; text: string}>(response, event => onText(event.text));
+}
+
+export async function streamAssistant<T, E extends {type: "step"}>(
+  library: Library, question: unknown, signal: AbortSignal, onStep: (event: E) => void,
+) {
+  const headers = await register([library]);
+  const response = await checkedFetch(`/api/planning/${encodeURIComponent(library.id)}/assistant`, {
+    method: "POST", headers, signal, body: JSON.stringify(question),
+  });
+  return readPackets<T, E>(response, onStep);
+}
+
+async function readPackets<T, E extends {type: "text" | "step"}>(response: Response, onEvent: (event: E) => void) {
   const reader = response.body?.getReader();
   if (!reader) throw new Error("无法接收回复，请重试");
   const decoder = new TextDecoder();
@@ -277,10 +291,10 @@ export async function sendTurn(body: TurnRequest, libraries: Library[], onText: 
       pending = lines.pop() ?? "";
       for (const line of lines) {
         if (!line.trim()) continue;
-        const event = JSON.parse(line) as TurnEvent;
-        if (event.type === "text") onText(event.text);
+        const event = JSON.parse(line) as Packet<T, E>;
         if (event.type === "error") throw new Error(event.detail);
         if (event.type === "done") return event.result;
+        onEvent(event);
       }
     }
   } finally {

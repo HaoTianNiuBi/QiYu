@@ -16,3 +16,5 @@ backend/evaluate_*.py
 !frontend/src/**
 !frontend/public/
 !frontend/public/**
+
+backend/.models/

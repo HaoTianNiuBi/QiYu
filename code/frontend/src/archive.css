@@ -114,7 +114,7 @@
   inset: 0;
   transform: rotate(var(--angle));
   transform-origin: var(--stem-x) var(--stem-y);
-  background-image: url('/assets/scene/archive-sprigs.png');
+  background-image: url('/assets/scene/archive-sprigs.webp');
   background-size: 200% 200%;
   background-position: var(--tile-x) var(--tile-y);
   background-repeat: no-repeat;
@@ -146,7 +146,7 @@
   background:
     radial-gradient(ellipse at 52% 28%, #f5ebd1 8%, #f2e6cfbb 48%, transparent 77%),
     linear-gradient(122deg, #d6b78a57, #f7ecd5d9 38%, #e8d4b3d9 75%, #d6bc97ae),
-    url('/assets/scene/archive-branch-warm.png') center bottom / cover;
+    url('/assets/scene/archive-branch-warm.webp') center bottom / cover;
   animation: archive-paper-in .82s ease both;
   pointer-events: none;
 }
@@ -158,7 +158,7 @@
   aspect-ratio: 1;
   top: clamp(-200px, -13vw, -66px);
   right: clamp(-160px, -9vw, -55px);
-  background: url('/assets/scene/archive-sprigs.png') 100% 0 / 200% 200% no-repeat;
+  background: url('/assets/scene/archive-sprigs.webp') 100% 0 / 200% 200% no-repeat;
   transform: rotate(128deg);
   filter: grayscale(1) sepia(.55) blur(8px);
   opacity: .16;

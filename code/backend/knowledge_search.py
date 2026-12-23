@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 import agenda_dates
 import knowledge
+import semantic_retrieval
+import semantic_rerank
 from knowledge_compare import _BREAK, _LINE, _PAGE, _fold
 
 
@@ -121,9 +123,11 @@ def _search(c, who, bid, body, permitted):
         query += ' AND id=?'
         params.append(body.fileId)
     titles, content = [], []
+    candidates = []
     for row in c.execute(query + ' ORDER BY updated DESC,id', params):
         if not permitted(row['title']) or not permitted(row['filename']):
             continue
+        candidates.append(row)
         title = _label(row['title'], needle)
         name = _label(row['filename'], needle)
         count, hit = _body(row['body'], needle, body.index, row['mime'] == 'application/pdf', permitted)
@@ -132,7 +136,45 @@ def _search(c, who, bid, body, permitted):
         group = titles if title or name else content
         group.append({'id': row['id'], 'version': row['version'], 'titleMatch': title,
                       'filenameMatch': name, 'count': count, 'hit': hit})
-    return titles + content
+    if titles or content or body.index or body.fileId or not semantic_retrieval.should_expand(body.query):
+        return titles + content
+    return _related(body.query, candidates, permitted)
+
+
+def _related(query, candidates, permitted):
+    positions, documents = {}, []
+    for row in candidates:
+        page = 1 if row['mime'] == 'application/pdf' else None
+        spans = []
+        for left, right in _blocks(row['body'], permitted):
+            line = row['body'][left:right]
+            marker = _PAGE.fullmatch(line.strip())
+            if marker:
+                page = int(marker[1])
+            elif permitted(line):
+                positions[row['id'], left] = (page, right)
+                spans.append((left, line))
+        documents.append((row['id'], spans))
+    nearby = semantic_retrieval.best_matches(query, documents)
+    lookup = {row['id']: row for row in candidates}
+    results = []
+    ranked = sorted(nearby.items(), key=lambda item: -item[1][0])[:semantic_rerank.LIMIT]
+    if ranked and semantic_rerank.enabled() and semantic_retrieval.encoder():
+        order = semantic_rerank.order(query, [item[1][-1] for item in ranked])
+        if order is not None:
+            ranked = [ranked[i] for i in order]
+    for key, (_, left, start, piece) in ranked[:5]:
+        row = lookup[key]
+        page, right = positions[key, left]
+        pos = left + start
+        if not permitted(piece):
+            continue
+        hit = _excerpt(row['body'], left, right, pos, pos+len(piece), page)
+        if start or pos+len(piece) < right:
+            hit['canSchedule'] = False
+        results.append({'id': key, 'version': row['version'], 'titleMatch': None,
+                        'filenameMatch': None, 'count': 1, 'hit': hit, 'semantic': True})
+    return results
 
 
 def register(app, planning_scope, permissions, categories):

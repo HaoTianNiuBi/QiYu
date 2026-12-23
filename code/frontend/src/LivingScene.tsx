@@ -21,7 +21,7 @@ let images: Promise<HTMLImageElement[]> | undefined;
 const assets = () =>
   (images ??= Promise.all(
     ["tree", "root", "root-network", "soil"].map((n) =>
-      load(`/assets/scene/${n}.png`),
+      load(`/assets/scene/${n}.webp`),
     ),
   ).catch((e) => {
     images = undefined;

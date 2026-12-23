@@ -12,6 +12,7 @@ import {
 } from "antd";
 import {
   ArrowUpOutlined,
+  CompassOutlined,
   PlusOutlined,
   HomeOutlined,
   CalendarOutlined,
@@ -33,13 +34,10 @@ import {
 import { applyWorkspaceData, load, readWorkspaceData, rememberWorkspaceData, save, uid, modes, workspaceDataKey } from "./store";
 import type { Conversation, Mode, WorkspaceData } from "./store";
 import LivingScene from "./LivingScene";
-import MemoryLedger from "./MemoryLedger";
-import ModelSettings from "./ModelSettings";
-import DataPanel from "./DataPanel";
-import PlanningPanel, { PlanningCards } from "./PlanningPanel";
+import { PlanningCards } from "./PlanningCards";
 import type { PlanningView } from "./PlanningPanel";
 import type { ArchiveTab } from "./ArchivePanel";
-import { ChallengePrompt, ReminderCards } from "./MemoryWorkflows";
+import { ReminderCards } from "./ReminderCards";
 import { actOnReminder, connect, eraseConversation, readWorkspaceDataState, sendTurn, extractionLabels, setConversationDeleted,
   readModelStatus, readPendingChallenge, leaveChallengeScope, resolveChallenge, useWorkspace } from "./api";
 import type { TurnRequest, ModelStatus, Challenge, ChallengeDecision, Memory, ReminderAction } from "./api";
@@ -49,6 +47,12 @@ import type { TodayView } from "./Today";
 import type { KnowledgeView } from "./KnowledgePanel";
 import "./knowledge.css";
 
+const ModelSettings = lazy(() => import("./ModelSettings"));
+const DataPanel = lazy(() => import("./DataPanel"));
+const MemoryLedger = lazy(() => import("./MemoryLedger"));
+const PlanningPanel = lazy(() => import("./PlanningPanel"));
+const ChallengePrompt = lazy(() => import("./MemoryWorkflows").then(m => ({default: m.ChallengePrompt})));
+const ContestAssistant = lazy(() => import("./ContestAssistant"));
 const Today = lazy(() => import("./Today"));
 
 const ArchivePanel = lazy(() => import("./ArchivePanel"));
@@ -68,7 +72,7 @@ function Mark({ small = false }: { small?: boolean }) {
   return (
     <img
       className={small ? "mark small" : "mark"}
-      src="/assets/qiyu-logo.png"
+      src="/assets/qiyu-logo.webp"
       alt=""
     />
   );
@@ -81,6 +85,7 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("分析");
   const [text, setText] = useState("");
   const [webSearch, setWebSearch] = useState(false);
+  const [assistant, setAssistant] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [replyPreview, setReplyPreview] = useState<{ conversation: string; text: string }>();
   const followReply = useRef(true);
@@ -128,6 +133,7 @@ export default function App() {
   const chat = state.conversations.find((c) => c.id === activeId);
   const typingText = replyPreview?.conversation === activeId ? replyPreview.text : "";
   const currentScope = chat ? chat.library : scope;
+  useEffect(() => { setAssistant(undefined); }, [currentScope, activeId, knowledgeOpen, archiveOpen]);
   const view = knowledgeTarget?.view;
   const todayOpen = view === "today" || view === "agenda" || view === "watch";
   const pageScope = knowledgeOpen
@@ -817,6 +823,7 @@ export default function App() {
       <div className="sidebar-bottom">
         <div className="version-note">
           <span className="status-dot" />
+          <a className="trial-link" href="#trial" target="_blank" rel="noopener">试用对照</a>
           {review ? <>评审版 v{version}
             <button type="button" className="review-signout"
               onClick={() => void signOut().catch(() => message.error("退出失败，请联网后重试。"))}>退出登录</button>
@@ -1130,8 +1137,8 @@ export default function App() {
                     ? "正在联网搜索" : "正在处理"}<span className="loading-dots">…</span>
                 </div>
               )}
-              {challenge && <ChallengePrompt key={challenge.id} challenge={challenge} busy={busy}
-                onSource={() => openLedger(challenge.library, challenge.memory.id)} onDecide={decideChallenge} />}
+              {challenge && <Suspense fallback={null}><ChallengePrompt key={challenge.id} challenge={challenge} busy={busy}
+                onSource={() => openLedger(challenge.library, challenge.memory.id)} onDecide={decideChallenge} /></Suspense>}
               <div ref={bottom} />
             </div>
           )}
@@ -1185,16 +1192,24 @@ export default function App() {
                     aria-label="行为模式"
                     classNames={{ popup: { root: "qiyu-select-menu--sage" } }}
                     value={currentMode}
+                    popupMatchSelectWidth={118}
+                    labelRender={({ value }) => <>{value}<span className="mode-suffix">模式</span></>}
                     disabled={busy}
                     onChange={changeMode}
                     variant="borderless"
                     options={modes.map((m) => ({
-                      label: m === "自动" ? "自动模式" : m + "模式",
+                      label: m + "模式",
                       value: m,
                     }))}
                   />
                 </div>
                 <div className="composer-actions">
+                  {currentScope && <Tooltip title="竞赛助手">
+                    <button type="button" className="web-search-toggle contest-open" aria-label="竞赛助手"
+                      aria-haspopup="dialog" disabled={busy} onClick={() => setAssistant(currentScope)}>
+                      <CompassOutlined /> <span className="web-search-label">竞赛</span>
+                    </button>
+                  </Tooltip>}
                   <Tooltip title={modelStatus?.configured ? "联网搜索" : "配置 DeepSeek"}>
                     <button type="button" className="web-search-toggle" aria-label="联网搜索"
                       aria-pressed={webSearch} disabled={busy} onClick={toggleWebSearch}>
@@ -1259,7 +1274,15 @@ export default function App() {
           </>}
         </main>
       </div>
-      <MemoryLedger
+      {assistant && assistant === currentScope && pageLibrary && !knowledgeOpen && !archiveOpen &&
+        <Suspense fallback={null}>
+          <ContestAssistant key={assistant} library={pageLibrary} initial={text}
+            configured={Boolean(modelStatus?.configured)} online={webSearch}
+            onClose={() => setAssistant(undefined)}
+            onFile={file => { setAssistant(undefined); openKnowledge(assistant, {file}); }}
+            onAgenda={() => { setAssistant(undefined); openToday(assistant, "agenda"); }} />
+        </Suspense>}
+      {ledgerOpen && <Suspense fallback={null}><MemoryLedger
         open={ledgerOpen}
         onClose={() => setLedgerOpen(false)}
         libraries={state.libraries}
@@ -1269,16 +1292,16 @@ export default function App() {
         canErase={!busy}
         onChanged={() => { refreshMemory(); syncWorkspaceData(); }}
         onErased={applyDataChanges}
-      />
+      /></Suspense>}
       {archivePanel && <Suspense fallback={null}>
         <ArchivePanel initialLibrary={archivePanel.library} initialTab={archivePanel.tab}
           libraries={state.libraries} name={state.name} revision={memoryRevision} onChanged={refreshMemory}
           paused={scenePaused} onClose={closeArchive}
           onDecision={(library, id, create) => setPlanningView({ kind: "decisions", library, id, create })} />
       </Suspense>}
-      {planningView && <PlanningPanel view={planningView} libraries={state.libraries} revision={memoryRevision}
+      {planningView && <Suspense fallback={null}><PlanningPanel view={planningView} libraries={state.libraries} revision={memoryRevision}
         onChanged={refreshMemory} onClose={() => setPlanningView(undefined)}
-        onDiscuss={(library, prompt) => { setPlanningView(undefined); goHome(); setScope(library); setText(prompt); requestAnimationFrame(() => field.current?.focus()); }} />}
+        onDiscuss={(library, prompt) => { setPlanningView(undefined); goHome(); setScope(library); setText(prompt); requestAnimationFrame(() => field.current?.focus()); }} /></Suspense>}
       <Modal
         title={renameId ? "重命名记忆库" : "创建一个记忆库"}
         open={libraryModal}
@@ -1336,11 +1359,11 @@ export default function App() {
           maxLength={20}
           onChange={(e) => setDisplayName(e.target.value)}
         />
-        <ModelSettings open={settings} onStatus={onModelStatus}
-          apiKey={modelApiKey} onApiKeyChange={setModelApiKey} />
+        {settings && <Suspense fallback={null}><ModelSettings open={settings} onStatus={onModelStatus}
+          apiKey={modelApiKey} onApiKeyChange={setModelApiKey} /></Suspense>}
       </Modal>
-      {dataPanel && <DataPanel state={state} initialLibrary={pageScope} disabled={busy || changingConversation}
-        onChanged={applyDataChanges} onClose={() => setDataPanel(false)} />}
+      {dataPanel && <Suspense fallback={null}><DataPanel state={state} initialLibrary={pageScope} disabled={busy || changingConversation}
+        onChanged={applyDataChanges} onClose={() => setDataPanel(false)} /></Suspense>}
       <Drawer
         title={showDeleted ? "最近删除" : "全部对话"}
         extra={<Button type="text" onClick={() => setShowDeleted((v) => !v)}>

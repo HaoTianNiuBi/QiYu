@@ -1,10 +1,11 @@
 {
   "name": "qiyu-frontend-demo",
   "private": true,
-  "version": "0.9.7",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
+    "test": "node --test scripts/test-*.mjs",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1"
   },

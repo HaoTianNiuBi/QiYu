@@ -175,7 +175,7 @@
   width: 140px;
   height: 160px;
   opacity: .62;
-  background: url("/assets/scene/archive-sprigs.png") top left / 310px 310px no-repeat;
+  background: url("/assets/scene/archive-sprigs.webp") top left / 310px 310px no-repeat;
   transform: rotate(10deg);
   z-index: -1;
 }

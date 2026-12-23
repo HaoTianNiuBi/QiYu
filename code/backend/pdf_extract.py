@@ -9,6 +9,8 @@ import time
 import pypdfium2 as pdf
 from fastapi import HTTPException
 
+import attachment_layout as layout
+
 
 # PDFium may not be called concurrently, even for different documents.
 _LOCK = threading.Lock()
@@ -65,7 +67,32 @@ def _visible_text(page):
     layer = page.get_textpage()
     try:
         text = layer.get_text_bounded().replace('\x00', '')
-        return '\n'.join(s.strip() for s in text.splitlines() if s.strip())
+        fallback = '\n'.join(s.strip() for s in text.splitlines() if s.strip())
+        count = layer.count_chars()
+        if page.get_rotation() or not fallback or count > layout.MAX_BOXES:
+            return fallback, []
+        width, height = page.get_size()
+        boxes = []
+        for index in range(count):
+            raw = pdf.raw.FPDFText_GetUnicode(layer, index)
+            if not raw or not 0 < raw <= 0x10ffff or 0xd800 <= raw <= 0xdfff:
+                continue
+            char = chr(raw)
+            if char.isspace() or not char.isprintable():
+                continue
+            try:
+                left, bottom, right, top = layer.get_charbox(index)
+            except (pdf.PdfiumError, OSError, ValueError, OverflowError):
+                # Geometry is optional. The bounded text is still available,
+                # and the page can still be checked for separate images.
+                return fallback, []
+            if right > 0 and left < width and top > 0 and bottom < height:
+                boxes.append(layout.Box(left, height-top, right, height-bottom, char))
+        # Never reveal cropped or hidden text absent from the bounded extraction.
+        if sorted(''.join(fallback.split())) != sorted(t.text for t in boxes):
+            return fallback, []
+        rows = layout.visual_rows(boxes)
+        return layout.render(rows, fallback), rows
     finally:
         layer.close()
 
@@ -95,10 +122,11 @@ def _read(content, ocr, max_chars):
             parts = []
             try:
                 page = doc[n]
-                native = _visible_text(page)
+                native, rows = _visible_text(page)
                 if native:
                     parts.append(native)
-                for region in _regions(page, bool(native)):
+                regions = _regions(page, bool(native))
+                for region_number, region in enumerate(regions, 1):
                     if time.monotonic() >= deadline or len(seen) >= MAX_OCR_REGIONS:
                         missing.append(n+1)
                         break
@@ -114,8 +142,13 @@ def _read(content, ocr, max_chars):
                         continue
                     # Do not repeat an already searchable scan's text layer.
                     original = ''.join(native.split())
-                    parts.extend(line for line in text.splitlines()
-                                 if line.strip() and ''.join(line.split()) not in original)
+                    additional = [line for line in text.splitlines()
+                                  if line.strip() and ''.join(line.split()) not in original]
+                    if additional and (native or len(regions) > 1):
+                        label = layout.caption(rows, region, page.get_size()[1])
+                        caption = (' · ' + label) if label else ''
+                        parts.append(f'【图 {region_number}{caption}】')
+                    parts.extend(additional)
             except (pdf.PdfiumError, OSError, ValueError, OverflowError):
                 missing.append(n+1)
             finally:

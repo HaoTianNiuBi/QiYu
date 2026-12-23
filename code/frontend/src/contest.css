@@ -1,0 +1,119 @@
+.contest-dialog .ant-modal-container {
+  background: var(--paper);
+  border: 1px solid var(--button-border);
+}
+.contest-dialog .ant-modal-body {
+  max-height: min(76dvh, 780px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sage-line) transparent;
+  margin: 0 -5px -2px;
+  padding: 3px 5px 4px;
+}
+.contest-dialog .ant-modal-title {
+  overflow-wrap: anywhere;
+  padding-right: 22px;
+}
+.contest-dialog small, .contest-dialog .ant-modal-title small {
+  color: #57694e;
+  font-size: 12px;
+  font-weight: 400;
+}
+.contest-dialog .ant-modal-title small { margin-left: 9px; }
+.contest-form { display: grid; gap: 10px; }
+.contest-dialog .contest-fields, .contest-mode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+.contest-fields .ant-select { width: 98px; }
+.contest-fields .ant-input-number { width: 115px; }
+.contest-fields .ant-btn { margin-inline-start: auto; }
+.contest-mode .ant-checkbox-wrapper { font-size: 12px; margin: 0; }
+.contest-mode small { margin-left: auto; }
+.contest-steps {
+  margin-top: 12px;
+  color: var(--green);
+  font-size: 12px;
+}
+.contest-steps ol { margin: 6px 0; padding: 0 4px; list-style: none; }
+.contest-steps li, .contest-results h4 {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.contest-dialog summary { cursor: pointer; padding-block: 5px; }
+.contest-dialog summary:hover { color: var(--green); text-decoration: underline; }
+.contest-dialog :is(summary, button, a):focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.contest-results { overflow-wrap: anywhere; color: var(--ink); font-size: 13px; }
+.contest-results article, .contest-results section {
+  padding: 12px 0 3px;
+  border-top: 1px solid var(--button-border);
+  margin-top: 8px;
+}
+.contest-results h4 { font-weight: 600; font-size: 14px; margin: 0 0 4px; }
+.contest-results article h4 span { font-size: 13px; font-weight: 500; color: var(--green); }
+.contest-results p { margin: 6px 0; line-height: 1.65; }
+.contest-results :is(.contest-checks, .contest-slots) {
+  display: flex;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+  margin: 7px 0;
+  padding: 0;
+  list-style: none;
+  color: var(--green);
+  font-size: 12px;
+}
+.contest-results .contest-slots {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--sage-field);
+  font-variant-numeric: tabular-nums;
+}
+.contest-results [data-state="no"] h4 span, .contest-results li[data-state="no"],
+.contest-dialog [role="alert"] { color: #953d26; }
+.contest-results [data-state="unknown"] h4 span, .contest-results li[data-state="unknown"] { color: #76531e; }
+.contest-results button, .contest-results a {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--green);
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 500;
+}
+.contest-results :is(button, a):hover { text-decoration: underline; }
+.contest-results blockquote {
+  margin: 4px 0 8px;
+  padding: 8px 12px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  border-inline-start: 2px solid var(--sage-line);
+  background: var(--sage-sheet);
+}
+@media (max-width: 540px) {
+  .contest-dialog .ant-modal-container { padding: 17px; }
+  .contest-mode small { margin-left: 0; }
+}
+@media (max-width: 390px) {
+  .contest-dialog .contest-fields { gap: 6px; }
+  .contest-fields .ant-input-number, .contest-fields .ant-select {
+    width: auto; min-width: 0; flex: 1 1 78px;
+  }
+  .contest-fields .ant-btn { padding-inline: 10px; }
+}
+.contest-filters { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding-block: 6px 2px; }
+.contest-filters .ant-select { min-width: 106px; }
+.contest-filters > :last-child { margin-left: auto; }
+.contest-results [data-state="blocked"] h4 span { color: #825527; }
+.contest-explain, .contest-delta { font-size: 12px; color: #385942; }
+.contest-delta { margin-top: 6px; }
+.contest-explain { border-inline-start: 2px solid #88a081; padding-left: 8px; }
+@media (max-width: 360px) {
+  .contest-filters { gap: 4px; }
+  .contest-filters .ant-select { min-width: 92px; }
+}

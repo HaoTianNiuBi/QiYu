@@ -10,6 +10,11 @@ import "./conversation-drawer.css";
 import "./memory.css";
 import "./select.css";
 
+const Trial = React.lazy(() => import("./StudentTrial"));
+function subscribeRoute(update: () => void) {
+  window.addEventListener("hashchange", update);
+  return () => window.removeEventListener("hashchange", update);
+}
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
 function subscribeMotion(update: () => void) {
   reduced.addEventListener("change", update);
@@ -24,6 +29,7 @@ const fieldStates = {
 
 function Root() {
   // Disable Ant's motion lifecycle too. CSS alone suppresses the animation-end event.
+  const trial = React.useSyncExternalStore(subscribeRoute, () => location.hash === "#trial");
   const reduceMotion = React.useSyncExternalStore(subscribeMotion, () => reduced.matches);
   return (
     <ConfigProvider
@@ -97,7 +103,7 @@ function Root() {
       }}
     >
       <AntApp>
-        <App />
+        {trial ? <React.Suspense fallback={<p role="status">正在打开试用…</p>}><Trial /></React.Suspense> : <App />}
       </AntApp>
     </ConfigProvider>
   );

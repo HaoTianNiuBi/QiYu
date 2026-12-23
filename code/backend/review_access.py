@@ -71,17 +71,26 @@ def preview(path, size):
         return out.getvalue()
 
 
+def _artwork(directory, name):
+    path = directory / ('assets/' + name)
+    return path.with_suffix('.webp') if path.with_suffix('.webp').is_file() else path.with_suffix('.png')
+
+
 def site_assets(directory):
     # Pin one release in memory. Never serve paths from the working tree on request.
     files = {}
     types = {'.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml',
-             '.ico': 'image/x-icon', '.png': 'image/png'}
+             '.ico': 'image/x-icon', '.png': 'image/png', '.webp': 'image/webp'}
     for path in (directory / 'assets').rglob('*'):
         if path.suffix not in types or not path.is_file() or not path.resolve().is_relative_to(directory.resolve()):
             continue
+        if path.suffix == '.png' and path.with_suffix('.webp').is_file():
+            continue  # current release references only the compact copy
         raw = path.read_bytes()
         kind = types[path.suffix]
-        if kind == 'image/png':
+        if kind == 'image/webp':
+            content = None
+        elif kind == 'image/png':
             content = preview(path, 256 if path.name == 'qiyu-logo.png' else 2400)
         else:
             content = gzip.compress(raw, compresslevel=6)
@@ -103,8 +112,8 @@ class ReviewGate:
         self.index = (static_dir / 'index.html').read_text('utf8')
         self.assets = site_assets(static_dir)
         self.art = {
-            '/auth/leaf.webp': preview(static_dir / 'assets/qiyu-logo.png', 168),
-            '/auth/branch.webp': preview(static_dir / 'assets/scene/archive-branch-warm.png', 980),
+            '/auth/leaf.webp': preview(_artwork(static_dir, 'qiyu-logo'), 168),
+            '/auth/branch.webp': preview(_artwork(static_dir, 'scene/archive-branch-warm'), 980),
         }
 
     def form(self, error='', status=200):
@@ -197,7 +206,7 @@ class ReviewGate:
             if kind == 'image/png':
                 if 'image/webp' in request.headers.get('accept', ''):
                     return Response(compressed, media_type='image/webp', headers={'Vary': 'Accept'})
-            elif 'gzip' in request.headers.get('accept-encoding', ''):
+            elif compressed is not None and 'gzip' in request.headers.get('accept-encoding', ''):
                 return Response(compressed, media_type=kind,
                                 headers={'Content-Encoding': 'gzip', 'Vary': 'Accept-Encoding'})
             return Response(raw, media_type=kind)

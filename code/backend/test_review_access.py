@@ -144,3 +144,20 @@ def test_model_budget_counts_both_services_and_survives_restart(tmp_path, monkey
     with pytest.raises(HTTPException) as error:
         review.ModelBudget(store, 2)(None)
     assert error.value.status_code == 429
+
+
+def test_webp_bundle_requires_session_no_second_compression(tmp_path, account, monkeypatch):
+    monkeypatch.setattr(main, 'DB', tmp_path/'art.db')
+    (tmp_path/'assets/scene').mkdir(parents=True)
+    (tmp_path/'index.html').write_text('<html><head></head></html>', 'utf8')
+    for path in ('assets/qiyu-logo.webp', 'assets/scene/archive-branch-warm.webp', 'assets/scene/tree.webp'):
+        Image.new('RGBA', (8, 8), (120, 140, 80, 144)).save(tmp_path / path)
+    raw = (tmp_path/'assets/scene/tree.webp').read_bytes()
+    gate = review.ReviewGate(main.app, ORIGIN, account, tmp_path)
+    with TestClient(gate, base_url=ORIGIN, headers={'Origin': ORIGIN}, follow_redirects=False) as client:
+        assert client.get('/assets/scene/tree.webp').status_code == 401
+        assert client.get('/auth/branch.webp').headers['content-type'] == 'image/webp'
+        login(client)
+        image = client.get('/assets/scene/tree.webp', headers={'Accept-Encoding': 'gzip'})
+        assert image.headers['content-type'] == 'image/webp' and 'content-encoding' not in image.headers
+        assert image.content == raw

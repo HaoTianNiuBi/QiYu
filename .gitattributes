@@ -5,3 +5,5 @@
 *.ico binary
 *.pdf binary
 docs/verification/** -text
+*.webp binary
+*.docx binary

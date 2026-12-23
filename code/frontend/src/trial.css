@@ -1,0 +1,114 @@
+.trial-page {
+  width: min(100% - 48px, 960px);
+  margin: 0 auto;
+  min-height: 100dvh;
+  color: var(--ink);
+  padding-bottom: 60px;
+  line-height: 1.7;
+}
+.trial-page header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  color: #58674c;
+  padding-block: clamp(18px, 4vh, 48px);
+}
+.trial-page header a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 18px;
+  font-family: "STSong", "SimSun", serif;
+  text-decoration: none;
+}
+.trial-page header img { width: 36px; height: 36px; object-fit: contain; }
+.trial-page header span { border-left: 1px solid var(--button-border); padding-left: 16px; }
+.trial-page h1 {
+  margin: 8px 0 16px;
+  text-align: start;
+  font: 500 clamp(25px, 4vw, 36px) / 1.35 "STSong", "SimSun", serif;
+  letter-spacing: .03em;
+}
+.trial-page h2, .trial-page h3, .trial-page legend { margin: 0; font-weight: 600; font-size: 15px; }
+.trial-page p { color: #4f5c45; margin: 6px 0 14px; }
+.trial-page p[role="alert"] { color: #943e27; }
+.trial-intro, .trial-report {
+  padding: clamp(22px, 5.5vw, 64px);
+  border: 1px solid #cabea0;
+  border-radius: 16px;
+  background: linear-gradient(90deg, #f1e7d1 8%, #f1e7d1eb 47%, #f1e7d12b 100%),
+    url("/assets/scene/archive-branch-warm.webp") center right / cover;
+}
+.trial-intro { margin-top: min(9vh, 105px); }
+.trial-intro p, .trial-report p, .trial-consent { max-width: 460px; }
+.trial-page .ant-segmented { margin: 8px 0; }
+.trial-consent { margin-top: 8px; }
+.trial-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 18px 0; }
+.trial-actions .ant-btn { min-height: 40px; }
+.trial-intro p:last-child, .trial-report p:last-child { font-size: 12px; margin-bottom: 0; }
+.trial-page summary { cursor: pointer; width: fit-content; color: var(--green); padding: 7px 0; }
+.trial-page summary:hover, .trial-page header a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.trial-import { margin-top: 22px; }
+.trial-import table { width: min(100%, 610px); text-align: left; font-variant-numeric: tabular-nums; border-collapse: collapse; }
+.trial-import th, .trial-import td { border-bottom: 1px solid #cabea0; padding: 7px 0; }
+.trial-label { display: flex; justify-content: space-between; color: #526b50; font-size: 13px; }
+.trial-layout { display: grid; grid-template-columns: 1.35fr 1fr; gap: clamp(18px, 4vw, 50px); margin-top: 24px; }
+.trial-layout article { border-top: 1px solid #cabea0; padding: 14px 8px 4px; }
+.trial-layout article p { white-space: pre-line; }
+.trial-layout article h3 span { font-variant-numeric: tabular-nums; font-weight: 400; color: #6f7155; margin-right: 6px; }
+.trial-layout .trial-selected { background: var(--sage-field); border-radius: 8px; border-color: var(--sage-line); }
+.trial-layout fieldset { border: none; padding: 0; margin: 0 0 23px; min-width: 0; }
+.trial-options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.trial-options label { position: relative; cursor: pointer; }
+.trial-options label input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.trial-options label span {
+  display: block;
+  text-align: center;
+  padding: 9px 3px;
+  border: 1px solid var(--button-border);
+  background: var(--button-bg);
+  border-radius: 9px;
+}
+.trial-options label:hover span { background: var(--button-hover-bg); border-color: var(--button-hover-border); }
+.trial-options input:checked + span { border-color: #5b7951; background: #cedbbd; color: #284834; font-weight: 600; }
+.trial-page :is(a, summary, button):focus-visible, .trial-options label input:focus-visible + span {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.trial-hints { padding: 10px 14px; background: var(--sage-field); border-radius: 10px; margin-bottom: 14px; }
+.trial-hints button {
+  display: grid;
+  text-align: left;
+  grid-template-columns: 1fr 1.25fr auto;
+  width: 100%;
+  font-size: 13px;
+  color: var(--ink);
+  background: transparent;
+  border: none;
+  gap: 4px;
+  padding: 7px 0;
+  cursor: pointer;
+}
+.trial-hints button:hover, .trial-hints button[aria-pressed="true"] { text-decoration: underline; text-underline-offset: 4px; }
+.trial-hints button span:last-child { color: var(--green); }
+.trial-report details ul { list-style: none; padding: 0; margin: 0 0 10px; }
+.trial-report li { display: grid; grid-template-columns: 6em 5em 1fr; align-items: center; gap: .5em; padding: 4px 0; }
+.trial-report li strong { color: #815329; font-weight: 500; }
+.trial-report li .anticon { justify-self: start; color: #426246; }
+@media (max-width: 730px) {
+  .trial-page { width: min(calc(100% - 32px), 540px); }
+  .trial-intro, .trial-report { margin-top: 4vh; background-image: linear-gradient(#f1e7d183, #f1e7d1ed 38%),
+    url("/assets/scene/archive-branch-warm.webp"); }
+  .trial-layout { grid-template-columns: 1fr; margin-top: 16px; }
+  .trial-layout article { padding: 9px 3px 0; }
+  .trial-layout fieldset { margin-bottom: 15px; }
+  .trial-page p { font-size: 13px; }
+  .trial-layout article h3, .trial-hints button { font-size: 13px; }
+  .trial-import table { font-size: 12px; }
+}
+@media (max-width: 380px) {
+  .trial-intro, .trial-report { padding: 18px 13px; }
+  .trial-hints { padding: 10px 7px; }
+  .trial-hints button { font-size: 12px; }
+}

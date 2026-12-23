@@ -73,7 +73,17 @@ def drafts(c, who, bid, source, now, allowed):
 
     read = _file if isinstance(source, FileSource) else _watch
     title, quotes = read(c, who, bid, source, permitted)
-    return agenda_dates.options(title, quotes, now)
+    items = agenda_dates.options(title, quotes, now)
+    if items and source.kind != 'watch':
+        import notice_updates
+        # A user may keep several identically titled working notes. Only a
+        # distinct bulletin can supersede a specifically selected source.
+        sources = notice_updates.authorized(c, who, bid, permitted)
+        updates = notice_updates.resolve([row for row in sources if row['id'] == source.id or row['title'] != title])
+        items = [item for item in items if not updates.blocked(
+            source.id, item['label'].removesuffix('截止'), item.get('dueDay'),
+            item.get('deadline', '').partition('T')[2])]
+    return items
 
 
 def recheck(c, who, bid, source, now, allowed):

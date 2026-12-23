@@ -286,6 +286,8 @@ def generate(text, mode, memories, history, on_text=None, *, web_results=None, c
     raw = re.sub(r'\[记忆:[^\]\n]*\]', '', raw).strip()
     capsule_ids = set(re.findall(r'\[胶囊:([^\]\n]+)\]', raw))
     raw = re.sub(r'\[胶囊:[^\]\n]*\]', '', raw)
+    from evidence_checks import annotated_errors
+    claim_errors = annotated_errors(raw, knowledge_files)
     knowledge_ids = set(re.findall(r'\[资料:([^\]\n]+)\]', raw))
     raw = re.sub(r'\[资料:[^\]\n]*\]', '', raw).strip()
     school_cited = '[学校]' in raw
@@ -296,6 +298,8 @@ def generate(text, mode, memories, history, on_text=None, *, web_results=None, c
         raise HTTPException(502, 'DeepSeek 未返回回复正文，请重试')
     result = {'text': raw, 'behavior': behavior, 'citations': citations,
               'provider': 'deepseek', 'model': model}
+    if claim_errors:
+        result['_claim_errors'] = claim_errors
     if knowledge_ids:
         result['knowledgeSources'] = [item for item in knowledge_files if item['id'] in knowledge_ids]
     if school_cited and school and school.get('name'):

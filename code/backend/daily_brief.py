@@ -48,32 +48,28 @@ def _school(c, who, bid, permitted):
 
 
 def _deadlines(c, who, bid, current, permitted):
-    rows = c.execute("""SELECT id,title,filename,text,version FROM knowledge_files
-        WHERE owner=? AND bid=? AND status='ready' AND kind='notice' ORDER BY updated DESC,id""", (who, bid))
-    for row in rows:
+    import notice_updates
+    sources = notice_updates.authorized(c, who, bid, permitted)
+    by_id = {source['id']: source for source in sources}
+    for event in notice_updates.resolve(sources).entries:
+        row = by_id[event.doc]
         title = row['title']
-        if not permitted(title + '\n' + row['filename']):
+        stage, day, raw_time = event.stage, event.day, event.clock
+        days = (day - current.date()).days
+        time = raw_time.strip()
+        if not 0 <= days < 30 or (days == 0 and time and time < current.strftime('%H:%M')):
             continue
-        # Check only potential deadline clauses and their labels. Keep boundaries when redacting.
-        lines = [line for line in knowledge.normalize_ocr(row['text']).splitlines() if line.strip()]
-        text = '\n'.join(line if (knowledge.END_MARKER.search(line) or knowledge.DEADLINE_DATE.search(line))
-                         and permitted(line) else '…' for line in lines)
-        for stage, day, raw_time in dict.fromkeys(knowledge._deadline_entries(text)):
-            days = (day - current.date()).days
-            time = raw_time.strip()
-            if not 0 <= days < 30 or (days == 0 and time and time < current.strftime('%H:%M')):
-                continue
-            label = '截止日期' if stage == '截止' else stage + '截止'
-            when = {0: '今天', 1: '明天', 2: '后天'}.get(days, f'{day.month} 月 {day.day} 日')
-            entry = {'kind': 'deadline', 'id': row['id'], 'title': title, 'version': row['version'],
-                     'label': label, 'dueDay': day.isoformat(), 'detail': when + (raw_time or '，原文未写明时刻')}
-            if time:
-                # 24:00 is a valid end-of-day notation but not a valid datetime-local value.
-                if time == '24:00':
-                    entry['deadline'] = (day + timedelta(days=1)).isoformat() + 'T00:00'
-                else:
-                    entry['deadline'] = day.isoformat() + 'T' + time
-            yield (0 if days <= 1 else 4, day.isoformat() + (time or '24:00')), entry
+        label = '截止日期' if stage == '截止' else stage + '截止'
+        when = {0: '今天', 1: '明天', 2: '后天'}.get(days, f'{day.month} 月 {day.day} 日')
+        entry = {'kind': 'deadline', 'id': row['id'], 'title': title, 'version': row['version'],
+                 'label': label, 'dueDay': day.isoformat(), 'detail': when + (raw_time or '，原文未写明时刻')}
+        if time:
+            # 24:00 is a valid end-of-day notation but not a valid datetime-local value.
+            if time == '24:00':
+                entry['deadline'] = (day + timedelta(days=1)).isoformat() + 'T00:00'
+            else:
+                entry['deadline'] = day.isoformat() + 'T' + time
+        yield (0 if days <= 1 else 4, day.isoformat() + (time or '24:00')), entry
 
 
 def _personal(c, who, bid, current, visible, permitted):

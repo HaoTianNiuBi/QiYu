@@ -1,7 +1,7 @@
 .today-page .daily-header {
   background:
     linear-gradient(92deg,#f6efdd 28%,#f6efddf5 34%,#f6efdd65 62%,#f6efdd15),
-    url('/assets/scene/archive-branch.png') right 56% / 73% auto no-repeat,
+    url('/assets/scene/archive-branch.webp') right 56% / 73% auto no-repeat,
     #f6efdd;
 }
 .daily-header h1 small {

@@ -33,9 +33,13 @@ import knowledge_graph
 import data_control
 import knowledge
 import knowledge_impact
+import evidence_checks
 import knowledge_web
 import memory_retrieval
 import opportunities
+import contest_assistant
+import semantic_retrieval
+import student_trial
 import opportunity_live
 import opportunity_records
 import planning
@@ -77,7 +81,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title='Qiyu local memory demo', version='0.9.7', lifespan=lifespan)
+app = FastAPI(title='Qiyu local memory demo', version='1.0.0', lifespan=lifespan)
 
 
 def uid(): return str(uuid.uuid4())
@@ -156,7 +160,16 @@ def permissions(c, who):
     return json.loads(row['value']) if row else {'health': False, 'finance': False, 'relationship': False}
 
 
+# A campus equipment custodian is a job title. Ignore only the embedded
+# word 资产 in that role, leaving every other word in the line protected.
+_CAMPUS_EQUIPMENT_ROLE = re.compile(
+    r'((?:实验器材|器材|仪器|设备|教具)(?:的)?(?:借用|借还|归还|申领|领用|借出|租借)'
+    r'[^。！？；\n]{0,10}?(?:学院|学校|院系|校内|实验室))资产(?=管理员(?:统一)?(?:办理|负责|登记|受理|审批))')
+
+
 def categories(text):
+    if '资产管理员' in text:
+        text = _CAMPUS_EQUIPMENT_ROLE.sub(r'\1', text)
     groups = {
         'health': r'健康|医院|疾病|生病|药|抑郁|焦虑|病史|诊断|失眠|血压|身体|疼痛|自残|自杀',
         'finance': r'财务|收入|工资|存款|负债|贷款|银行卡|余额|投资|欠钱|月薪|理财|资产|债务',
@@ -1075,13 +1088,16 @@ def reply_with_knowledge(body, before):
         public_text = [{'id': f"site-{item['number']}", 'title': item['title'], 'filename': '',
                         'kind': 'notice', 'quote': item['content'], 'version': 1} for item in sources]
         browse_deadline = knowledge.deadline_answer(body.text, public_text, today)
-    if deadlines and not sources:
-        generated = {**deadlines, 'behavior': body.mode if body.mode != '自动' else '分析', 'citations': [],
+    direct = deadlines or (knowledge.layout_answer(body.text, kept) if kept and not compare_eligibility else None)
+    if direct and not sources:
+        generated = {**direct, 'behavior': body.mode if body.mode != '自动' else '分析', 'citations': [],
                      'provider': 'local-knowledge'}
     elif deadlines and browse_deadline:
         source_ids = {source['id'] for source in browse_deadline['knowledgeSources']}
         generated = {
-            'text': f"学校网站\n{browse_deadline['text']}\n\n知识库资料\n{deadlines['text']}",
+            'text': ('官网与资料日期冲突，请核对最新公告。\n' if evidence_checks.date_conflict(
+                deadlines['knowledgeSources'], browse_deadline['knowledgeSources']) else '') +
+                f"学校网站\n{browse_deadline['text']}\n\n知识库资料\n{deadlines['text']}",
             'knowledgeSources': deadlines['knowledgeSources'],
             'webSources': [{key: item[key] for key in ('number', 'title', 'url')} for item in sources
                            if f"site-{item['number']}" in source_ids],
@@ -1120,10 +1136,29 @@ def reply_with_knowledge(body, before):
                             '说明具体缺哪一项。证书仅证明其原文写明的奖项或经历。'
                             '用户本次放宽偏好时仍须核对公告硬条件。')
         school_context = {'school': school} if before['personal'] and school.get('name') else {}
-        generated = deepseek.generate(body.text, body.mode, before['memories'],
-                                      [] if compare_eligibility or impact else before['history'],
-                                      knowledge_files=kept, web_results=sources, knowledge_instruction=instruction,
-                                      **school_context)
+        try:
+            generated = deepseek.generate(body.text, body.mode, before['memories'],
+                                          [] if compare_eligibility or impact else before['history'],
+                                          knowledge_files=kept, web_results=sources, knowledge_instruction=instruction,
+                                          **school_context)
+        except HTTPException as error:
+            # A missing optional model need not hide a useful original passage.
+            # Do not treat a nearby document as a personal recommendation.
+            if (error.status_code != 503 or not kept or sources or body.webSearch or compare_eligibility or
+                    deepseek.config()[0] or not semantic_retrieval.should_expand(body.text)):
+                raise
+            excerpts = kept[:2]
+            notes = []
+            for doc in excerpts:
+                piece = doc['quote'][:340].strip()
+                if len(doc['quote']) > 340:
+                    piece += '…'
+                notes.append(f'《{doc["title"]}》\n{piece}')
+            generated = {'text': '模型未配置，找到以下相关原文供核对。\n\n' + '\n\n'.join(notes),
+                         'provider': 'local-knowledge', 'behavior': body.mode if body.mode != '自动' else '分析',
+                         'knowledgeSources': excerpts, 'citations': []}
+        else:
+            generated = evidence_checks.verify(generated, body.text, kept, sources, before['memories'])
         if before['personal']:
             generated['memory_input_versions'] = {row['id']: row['version'] for row in before['memories']}
     if used_school_site:
@@ -1436,6 +1471,7 @@ def planning_scope(request, bid):
 
 
 agenda.register(app, planning_scope, data_control, allowed)
+contest_assistant.register(app, planning_scope, permissions, categories)
 page_watch.register(app, planning_scope, data_control)
 knowledge_compare.register(app, planning_scope, allowed)
 knowledge_search.register(app, planning_scope, permissions, categories)
@@ -1697,6 +1733,11 @@ def context_summary(library_id: str, request: Request):
         library(c, who, library_id)
         rows = [m for m in visible(c, who, library_id) if m['status'] == 'active']
         return {'provider': 'local-rules', 'summary': '\n'.join(m['content'] for m in rows[:12]), 'sources': [m['source'] for m in rows[:12]]}
+
+
+@app.get('/api/trial/samples')
+def trial_samples():
+    return student_trial.samples()
 
 
 @app.get('/api/opportunities/demo')

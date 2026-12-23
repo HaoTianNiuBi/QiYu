@@ -12,6 +12,7 @@ const dateFormat = new Intl.DateTimeFormat("zh-CN");
 type Range = [number, number] | null;
 type Hit = Excerpt & { start: number; length: number };
 type Result = {
+  semantic?: boolean;
   id: string; version: number; count: number; titleMatch: Range; filenameMatch: Range; hit: Hit | null;
 };
 type Props = {
@@ -47,9 +48,10 @@ function FileRow({file, result, open}: {file: KnowledgeFile; result?: Result; op
         <strong title={file.title}>{highlight(file.title, result?.titleMatch, true)}</strong>
         {result?.filenameMatch && !result.titleMatch &&
           <span className="shelf-line" title={file.filename}>{highlight(file.filename, result.filenameMatch, true)}</span>}
-        {hit && <span className="shelf-line">{highlight(hit.quote, [hit.start, hit.length], true)}</span>}
+        {hit && <span className="shelf-line">{result?.semantic ? hit.quote : highlight(hit.quote, [hit.start, hit.length], true)}</span>}
         <span className="knowledge-file-meta">
           <span>{kinds[file.kind]}</span>
+          {result?.semantic && <span>意思相近</span>}
           {hit?.page && <span>第 {hit.page} 页</span>}
           {hit && result.count > 1 && <span>{result.count} 处</span>}
           {file.status === "needs_text" && <span className="knowledge-file-status">待补文字</span>}
@@ -150,7 +152,7 @@ export default function KnowledgeShelf(props: Props) {
     <div className={"knowledge-section-head" + (empty ? "" : " shelf-toolbar")}>
       <h2 className={empty ? "" : "sr-only"} id="knowledge-files-title">资料列表</h2>
       {!empty && <>
-        <Input aria-label="搜索资料" placeholder="搜标题、文件名或正文" prefix={<SearchOutlined />} allowClear
+        <Input aria-label="搜索资料" placeholder="搜标题、原文或直接提问" prefix={<SearchOutlined />} allowClear
           value={input} onChange={e => setInput(e.target.value)} maxLength={80} autoComplete="off" spellCheck={false}
           onKeyDown={e => { if (e.key === "Escape" && !e.nativeEvent.isComposing) setInput(""); }} />
         <Select aria-label="按类别筛选" value={kind} onChange={setKind}

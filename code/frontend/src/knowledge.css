@@ -21,7 +21,7 @@
   border-radius: 14px;
   background:
     linear-gradient(90deg, #f6efdd 15%, #f6efddf2 35%, #f6efdd77 68%, #f6efdd30),
-    url('/assets/scene/archive-branch-warm.png') right 58% / 74% auto no-repeat,
+    url('/assets/scene/archive-branch-warm.webp') right 58% / 74% auto no-repeat,
     #f6efdd;
 }
 .knowledge-page h1 {

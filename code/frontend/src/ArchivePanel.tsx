@@ -69,7 +69,7 @@ function LeafSurface({ children }: { children?: ReactNode }) {
   return (
     <div className="archive-macro-stage">
       <div className="archive-macro-art" aria-hidden="true">
-        <img src="/assets/scene/archive-leaf-macro.png" alt="" />
+        <img src="/assets/scene/archive-leaf-macro.webp" alt="" />
       </div>
       {children}
     </div>
@@ -604,7 +604,7 @@ export default function ArchivePanel({ initialLibrary, initialTab, libraries, na
       <div className="archive-branch-light" aria-hidden="true" />
       <div className="archive-branch-viewport">
         <div className="archive-branch-board" data-ready={branchReady} aria-label="画像枝条" inert={!branchVisible || !branchReady}>
-            <img className="archive-branch-photo" src="/assets/scene/archive-branch-warm.png"
+            <img className="archive-branch-photo" src="/assets/scene/archive-branch-warm.webp"
               alt="" draggable={false} onLoad={() => setBranchReady(true)} />
             {branchLeaves.map((leaf) => {
               const index = Math.max(0, facetOrder.indexOf(leaf.facet));

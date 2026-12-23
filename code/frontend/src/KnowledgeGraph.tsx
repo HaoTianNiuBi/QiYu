@@ -134,7 +134,7 @@ function MapView({ data, onMemory, onFile, onSchool, onUpload }: Props & { data:
           <button ref={centre} className="kg-centre" style={{ left: cx + "%" }} title={selected?.title}
             onClick={() => selected ? open(selected) : search.current?.focus()}>
             <span className="kg-seal">
-              {selected ? <Icon node={selected} /> : <img alt="" src="/assets/qiyu-logo.png" />}
+              {selected ? <Icon node={selected} /> : <img alt="" src="/assets/qiyu-logo.webp" />}
             </span>
             <strong>{selected?.title ?? (term ? "搜索结果" : "本库")}</strong>
             {selected && <small>查看来源</small>}

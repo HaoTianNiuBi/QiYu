@@ -21,6 +21,7 @@ from attachment_images import normalize_ocr, validate_image
 from pdf_extract import read_pdf
 
 import knowledge_web
+import attachment_layout
 
 
 MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -134,8 +135,7 @@ def _docx(content):
     if re.search(rb'<!\s*(?:DOCTYPE|ENTITY)', xml.replace(b'\0', b''), re.IGNORECASE):
         raise HTTPException(422, 'Word 文档格式不受支持')
     root = ElementTree.fromstring(xml)
-    return '\n'.join(''.join(node.text or '' for node in paragraph.iter(namespace + 't'))
-                     for paragraph in root.iter(namespace + 'p'))
+    return attachment_layout.word_document(root, namespace)
 
 
 WINDOWS_OCR = r'''
@@ -176,7 +176,18 @@ $bitmap = Get-Result ($decoder.GetSoftwareBitmapAsync(
     $transform, [Windows.Graphics.Imaging.ExifOrientationMode]::RespectExifOrientation,
     [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage)) ([Windows.Graphics.Imaging.SoftwareBitmap])
 $result = Get-Result ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-[Console]::Write(($result.Lines | ForEach-Object { $_.Text }) -join "`n")
+$rows = [System.Text.StringBuilder]::new()
+[void]$rows.AppendLine('QY1')
+$lineIndex = 0
+foreach ($line in $result.Lines) {
+    foreach ($word in $line.Words) {
+        $rect = $word.BoundingRect
+        $values = @($lineIndex, [int]$rect.X, [int]$rect.Y, [int]$rect.Width, [int]$rect.Height, $word.Text)
+        [void]$rows.AppendLine(($values -join "`t"))
+    }
+    $lineIndex++
+}
+if ($lineIndex -gt 0) { [Console]::Write($rows.ToString()) }
 '''
 
 
@@ -215,7 +226,7 @@ def _image(content, extension):
         try:
             with _ocr_lock:
                 lines, _ = _rapid_engine()(content)
-            result = '\n'.join(row[1] for row in (lines or []) if row[1])
+            result = attachment_layout.polygons(lines or [])
             if result.strip():
                 return normalize_ocr(result.strip())
         except Exception as error:
@@ -233,11 +244,12 @@ def _image(content, extension):
             except (OSError, UnicodeError, subprocess.SubprocessError):
                 text = ''
             if text:
-                return normalize_ocr(text)
+                return attachment_layout.tsv(text.replace('\r\n', '\n'), windows=True)
         if command := _tesseract_command():
             executable, languages = command
             try:
-                return normalize_ocr(_run_ocr([executable, str(path), 'stdout', '-l', languages, '--psm', '6'], None))
+                return attachment_layout.tsv(
+                    _run_ocr([executable, str(path), 'stdout', '-l', languages, '--psm', '6', 'tsv'], None))
             except (OSError, UnicodeError, subprocess.SubprocessError):
                 pass
     return ''
@@ -325,7 +337,8 @@ def export_library(c, who, bid):
 
 
 DEADLINE_QUERY = re.compile(r'截止|截至|还(?:有|剩)(?:几|多少)天|什么时候(?:结束|报名|提交|交)|'
-                            r'(?:竞赛|比赛|赛事|项目).{0,8}结束')
+                            r'(?:竞赛|比赛|赛事|项目).{0,8}结束|(?:最晚|哪天|何时|几号).{0,6}(?:交(?:作品|件|稿)|提交|报名)|'
+                            r'(?:交件|交稿|提交|报名|交作品).{0,8}(?:哪天|哪一天|几号|何时|最晚)')
 RESUME_QUERY = re.compile(r'简历|履历|自我介绍|个人陈述|求职|面试介绍')
 RECOMMEND_QUERY = re.compile(r'(?:推荐|适合|机会|能(?:参加|报名)).{0,20}(?:比赛|竞赛|项目)|(?:比赛|竞赛|项目).{0,20}(?:推荐|适合|机会|能参加)')
 SCHOOL_QUESTION = re.compile(
@@ -353,7 +366,15 @@ QUERY_FILLER = re.compile(r'我想知道|能不能|帮我|请问|告诉我|看�
                           r'我上传的|知识库|资料库|找一下|我要知道|时间|现在|现在是|哪天|什么时候|最新|官网|文件|资料|呢|吗')
 WORD_RE = re.compile(r'[a-z0-9]+|[\u3400-\u9fff]+')
 PRIVATE_FILE_TEXT = re.compile(r'学生证号|学号|证书编号|证件编号|证件号码?|电子邮箱|电子邮件|联系电话|身份证|手机号|'
-                               r'[\w.+-]+@[\w.-]+\.[a-z]{2,}', re.IGNORECASE)
+                               r'(?<=[\w.+-])@[\w.-]+\.[a-z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)|'
+                               r'(?:API密钥|api[-_]?key|密码|登录令牌)[:=]|sk-[a-z\d_-]{18,}', re.IGNORECASE)
+
+
+def file_line_allowed(text, permitted):
+    """Apply identical checks to plain text and text with OCR spacing."""
+    compact = ''.join(unicodedata.normalize('NFKC', text).split())
+    return (not PRIVATE_FILE_TEXT.search(compact) and permitted(text)
+            and (compact == text or permitted(compact)))
 
 
 def _words(text):
@@ -399,23 +420,39 @@ def evidence(c, who, bid, query, permitted, *, include_awards=False):
         return []
     target = _kind_for(query)
     terms = _words(QUERY_FILLER.sub(' ', query))
+    title_terms = terms - {'材料', '资料', '文件', '附件'} if len(terms) > 1 else terms
     rows = c.execute('''SELECT id,title,filename,kind,text,version FROM knowledge_files
         WHERE owner=? AND bid=? AND status='ready' ORDER BY updated DESC,id''', (who, bid)).fetchall()
     deadline = bool(DEADLINE_QUERY.search(query))
     sole_notice = not terms and deadline and sum(row['kind'] == 'notice' for row in rows) == 1
-    matches = []
+    import semantic_retrieval as semantic
+    import semantic_rerank as rerank
+    # The two rankers share the very same access-controlled view of each file.
+    eligible = []
+    wanted = semantic.lost_items(query)
     for row in rows:
         personal_award = include_awards and row['kind'] == 'award'
         if target is not None and row['kind'] not in (target, 'other') and not personal_award:
             continue
         identity = (row['title'], row['filename'])
-        if any(PRIVATE_FILE_TEXT.search(item) or not permitted(item) for item in identity):
+        if any(not file_line_allowed(item, permitted) for item in identity):
             continue
-        title_score = len(terms & _words(' '.join(identity))) * 4
+        title_score = len(title_terms & _words(' '.join(identity))) * 4
         lines = []
         for line in (value.strip() for value in row['text'].splitlines() if value.strip()):
             # Preserve grouping while omitting private details on adjacent source lines.
-            lines.append('…' if PRIVATE_FILE_TEXT.search(line) or not permitted(line) else line)
+            lines.append(line if file_line_allowed(line, permitted) else '…')
+        if wanted and semantic.mismatched_items(wanted, '\n'.join([*identity, *lines])):
+            continue
+        eligible.append((row, lines, personal_award, title_score))
+
+    expand = (not deadline and not RESUME_QUERY.search(query) and
+              not RECOMMEND_QUERY.search(query) and semantic.should_expand(query))
+    nearby = semantic.best_matches(query, [(row['id'], enumerate(lines)) for row, lines, _, _ in eligible]) if expand else {}
+    matches = []
+    located = set()
+    for row, lines, personal_award, title_score in eligible:
+        related = nearby.get(row['id'])
         passages = []
         for start in range(len(lines)):
             passage = '\n'.join(lines[start:start + 3])[:620]
@@ -425,17 +462,28 @@ def evidence(c, who, bid, query, permitted, *, include_awards=False):
             boost = 3 * bool(DEADLINE_QUERY.search(passage)) if target == 'notice' else 0
             if (target == 'award' or row['kind'] == 'award') and re.search(r'获奖|一等奖|二等奖|三等奖|优秀奖', passage):
                 boost += 3
+            if related and start == related[1]:
+                boost += related[0]
+                if related[2] >= 420:
+                    # A hit near the end of a very long line must survive clipping.
+                    passage = lines[start][max(0, related[2] - 180):related[2] + 260]
+                    if not permitted(passage):
+                        continue
             passages.append((lexical * 2 + boost, lexical, start, passage))
         if not passages:
             continue
         best = max(item[1] for item in passages)
         broad = target == 'award' or sole_notice or bool(RECOMMEND_QUERY.search(query) and not deadline)
-        if not (title_score or best or (broad and row['kind'] == target) or personal_award):
-            continue
         # A short certificate is one unit. A stride of two with three-line
         # windows previously dropped the award between event and date.
         short = '\n'.join(lines)
-        if len(lines) <= 9 and len(short) <= 620 and permitted(short):
+        focused = attachment_layout.focus(query, short)
+        if not (focused or title_score or best or related or (broad and row['kind'] == target) or personal_award):
+            continue
+        if focused:
+            quote = focused
+            located.add(row['id'])
+        elif len(lines) <= 9 and len(short) <= 620 and permitted(short):
             quote = short
         else:
             chosen = []
@@ -449,8 +497,19 @@ def evidence(c, who, bid, query, permitted, *, include_awards=False):
         if not permitted(quote):
             continue
         source = {key: row[key] for key in ('id', 'title', 'kind', 'filename', 'version')}
-        matches.append((title_score + 2 * best + 2 * (row['kind'] == target), {**source, 'quote': quote}))
+        score = title_score + 2 * best + 2 * (row['kind'] == target) + 8 * bool(focused)
+        if related:
+            score += related[0]
+        matches.append((score, {**source, 'quote': quote}))
     ordered = [source for _, source in sorted(matches, key=lambda item: -item[0])]
+    # Preserve explicit file requests, deadline reconciliation and eligibility
+    # evidence. Reorder only open-ended, authorized retrieval candidates.
+    if (expand and ordered and not located and not target and not include_awards
+            and not any(len(s['title']) >= 2 and s['title'] in query for s in ordered)
+            and rerank.enabled() and semantic.encoder()):
+        positions = rerank.order(query, [s['quote'] for s in ordered[:rerank.LIMIT]])
+        if positions is not None:
+            ordered = [ordered[i] for i in positions]
     if include_awards:
         # Keep both kinds of evidence when eligibility depends on the applicant and the notice.
         awards = [source for source in ordered if source['kind'] == 'award']
@@ -498,6 +557,8 @@ TOPIC_FRAMING = re.compile(r'关于(?:举办|开展|公布|组织|参加|启动)
 def _topic_key(value):
     value = DATE_TEXT.sub(' ', unicodedata.normalize('NFKC', value).lower())
     value = EDITION.sub(' ', value)
+    value = re.sub(r'(?:关于)?(?:更正|勘误|修正|修订|补充|延期|变更|调整|改期|推迟|延长)(?:通知|公告|说明|通告)?|'
+                   r'分别|各是|是哪一天|交作品|交件|交稿|最晚|报名表|请于|何时|哪一天', ' ', value)
     value = TOPIC_FRAMING.sub(' ', QUERY_FILLER.sub(' ', value))
     return ''.join(word for word in WORD_RE.findall(value) if len(word) >= 2)
 
@@ -506,18 +567,23 @@ def _deadline_sources(query, evidence):
     notices = [item for item in evidence if item['kind'] == 'notice']
     topic = _topic_key(query)
     if not topic:
-        return notices if len(notices) == 1 else []
+        from notice_updates import identity
+        return notices if len({identity(n) for n in notices}) == 1 else []
 
     editions = set(EDITION.findall(query))
     candidates = []
     for source in notices:
         title, filename = source['title'], PurePath(source['filename']).stem
-        first_line = source['quote'].partition('\n')[0]
+        first_line = next((line for line in source['quote'].splitlines() if line.strip() and
+                           not re.fullmatch(r'【第\s*\d+\s*页】', line.strip())), '')
         described_editions = set(EDITION.findall(title + ' ' + filename + ' ' + first_line))
         if editions - described_editions:
             continue
         title_key = _topic_key(title) or _topic_key(filename)
-        if topic in title_key:
+        rows = attachment_layout.rows_for_query(query, source['quote'])
+        if rows:
+            candidates.append((topic, {**source, 'quote': '\n…\n'.join(rows)}))
+        elif topic in title_key:
             candidates.append((title_key, source))
         elif not title_key or title_key in ('扫描件', '附件', '竞赛资料', '原文'):
             first_topic = _topic_key(first_line)
@@ -536,7 +602,7 @@ def _requested_stages(query):
     stages = set()
     if re.search(r'报名|申报|注册', query):
         stages.add('报名')
-    if re.search(r'提交|交稿|交件|交作品|材料截止|作品截止', query):
+    if re.search(r'提交(?!报名表)|交稿|交件|交作品|材料截止|作品截止', query):
         stages.add('作品提交')
     if re.search(r'(?:比赛|竞赛|赛事|答辩)(?:本身|整体|什么时候|何时|哪天)?结束|赛程截止', query):
         stages.add('比赛')
@@ -629,7 +695,7 @@ def _deadline_entries(quote):
                 if not previous_day or not (stage or END_MARKER.search(context)):
                     continue
             elif not END_MARKER.search(context) and not (
-                    stage and DEADLINE_EXTENSION.search(clause) and not re.search('开始|开放|启动|开启|起始', clause)):
+                    stage and DEADLINE_REVISION.search(clause) and not re.search('开始|开放|启动|开启|起始', clause)):
                 action = clause[selected.end():]
                 if not _BEFORE_ACTION.match(action):
                     continue
@@ -660,23 +726,13 @@ def registration_closed(excerpt, now):
     return day < now.date() or (day == now.date() and bool(time) and time.strip() < now.strftime('%H:%M'))
 
 
+def layout_answer(query, evidence):
+    return attachment_layout.exact_answer(query, evidence)
+
+
 def deadline_answer(query, evidence, today):
     """Return verified day counts when an uploaded notice has explicit dated deadlines."""
     if not DEADLINE_QUERY.search(query):
         return None
-    answer, sources = [], []
-    stages = _requested_stages(query)
-    for source in _deadline_sources(query, evidence):
-        entries = dict.fromkeys(entry for entry in _deadline_entries(source['quote']) if not stages or entry[0] in stages)
-        if not entries:
-            continue
-        sources.append(source)
-        for stage, value, time in entries:
-            days = (value - today).days
-            remaining = f'还有 {days} 天' if days > 0 else ('截止日期是今天' if days == 0 else f'截止日期已过 {-days} 天')
-            label = '截止日期' if stage == '截止' else f'{stage}截止'
-            answer.append(f'- 《{source["title"]}》{label}：{value:%Y年%m月%d日}{time}，{remaining}。')
-    if not answer:
-        return None
-    text = '\n'.join([f'按 {today:%Y年%m月%d日} 计算，资料里写明的日期如下。', *answer])
-    return {'text': text, 'knowledgeSources': sources}
+    from notice_updates import answer
+    return answer(query, evidence, today)
