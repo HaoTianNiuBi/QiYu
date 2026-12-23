@@ -4,7 +4,7 @@
 
 传智杯 Web 国赛 · 绵阳城市学院 · 智维空间
 
-[操作与部署指南](docs/项目指南.md) · [验证记录](docs/verification/v0.9.7.md) · [三份虚构示例](docs/examples/)
+[技术文档 · 16 页 PDF](docs/栖语-技术文档-v0.9.7.pdf) · [操作与部署指南](docs/项目指南.md) · [验证记录](docs/verification/v0.9.7.md) · [虚构示例](docs/examples/)
 
 ## 从一份比赛通知开始
 
@@ -18,12 +18,14 @@
 
 上述路径可在具备中文文字识别能力的本机上完成，无需模型密钥。自由对话、模型复核和联网检索需要单独配置相应服务，可能产生费用。示例日期均为虚构，剩余天数随当日日期变化。
 
+也可以上传[同页图文证书](docs/examples/同页图文证书.pdf)，对照“实验楼”和图片里的“校级一等奖”是否同时出现在识别结果中。
+
 ## 在 Windows 上运行
 
 已验证的环境为 Python 3.14、Node.js 24 和 Edge。下列命令在 PowerShell 中运行。
 
 ```powershell
-git clone https://github.com/HaoTianNiuBi/-.git qiyu
+git clone https://github.com/HaoTianNiuBi/QiYu.git qiyu
 Set-Location qiyu
 py -3.14 -m venv code/backend/.venv
 .\code\backend\.venv\Scripts\python.exe -m pip install -r code/backend/requirements.lock.txt

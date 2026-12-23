@@ -3,4 +3,5 @@
 *.jpg binary
 *.png binary
 *.ico binary
+*.pdf binary
 docs/verification/** -text
