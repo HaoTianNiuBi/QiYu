@@ -9,9 +9,10 @@ import type { AgendaSource } from "./SourceSchedule";
 import { calendarText } from "./calendar";
 import "./agenda.css";
 
-type Slot = { start: string; end: string };
+type Slot = import("./api").PlanSlot;
+export type SelectedSlot = Slot & { title: string; version: string; library: string; key: string };
 export type AgendaItem = Slot & { id: string; version: number; done: boolean; title: string; deadline: string | null };
-type Draft = { key: string; title: string; deadline?: string; dueDay?: string; time?: string; monthDay?: string; quote?: string; source?: AgendaSource };
+type Draft = { key: string; title: string; slot?: SelectedSlot; deadline?: string; dueDay?: string; time?: string; monthDay?: string; quote?: string; source?: AgendaSource };
 type Props = { library: string; draft?: Draft; onDraftHandled: () => void; onChange: () => void };
 type Editing = { auto: boolean; day?: string; item?: AgendaItem; draft?: Draft };
 const iso = "YYYY-MM-DD";
@@ -39,15 +40,16 @@ export function AgendaEditor({ library, editing, close, saved }: {
   const today = now.format(iso);
   const day = editing.day ?? today;
   const source = draft?.source;
+  const selected = draft?.slot;
   const firstDay = day < today ? today : day;
   const target = draft?.deadline ?? item?.deadline ?? `${shift(firstDay, 2)}T22:00`;
   const [auto, setAuto] = useState(editing.auto);
   const [title, setTitle] = useState(() => clipTitle(item?.title ?? draft?.title ?? ""));
-  const [duration, setDuration] = useState(String(item ? lengthOf(item) : 60));
+  const [duration, setDuration] = useState(String(item ? lengthOf(item) : selected ? lengthOf(selected) : 60));
   const nextHalfHour = now.add(30 - now.minute() % 30, "minute");
-  const rollToTomorrow = !item && day === today && nextHalfHour.add(60, "minute").format(iso) !== today;
+  const rollToTomorrow = !item && !selected && day === today && nextHalfHour.add(60, "minute").format(iso) !== today;
   const [fixedDay, setFixedDay] = useState(rollToTomorrow ? shift(day, 1) : day);
-  const [fixedTime, setFixedTime] = useState(item ? clock(item.start)
+  const [fixedTime, setFixedTime] = useState(item ? clock(item.start) : selected ? clock(selected.start)
     : day === today && !rollToTomorrow && now.hour() >= 9 ? nextHalfHour.format("HH:mm") : "09:00");
   const [earliest, setEarliest] = useState(firstDay);
   const missingTime = !!(source || draft?.dueDay) && !draft?.deadline && !draft?.time;
@@ -76,6 +78,7 @@ export function AgendaEditor({ library, editing, close, saved }: {
     if (!complete || busy) return;
     const body = {
       title, duration: minutes, id: item?.id, version: item?.version, source,
+      assistantVersion: selected?.version,
       ...(auto ? { deadline: `${due}T${dueTime}`, firstDay: earliest, availableFrom: from, availableUntil: until } : {}),
     };
     setError("");
@@ -288,7 +291,9 @@ export default function Agenda({ library, draft, onDraftHandled, onChange }: Pro
   useEffect(() => {
     if (draft && draft.key !== consumed.current) {
       consumed.current = draft.key;
-      setEditing({ draft, day: datePart(chinaNow()), auto: true });
+      const target = datePart(draft.slot?.start ?? chinaNow());
+      if (draft.slot) pick(target);
+      setEditing({ draft, day: target, auto: !draft.slot });
       onDraftHandled();
     }
   }, [draft, onDraftHandled]);

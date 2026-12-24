@@ -60,7 +60,7 @@ def documents(c, who, bid, kind, question, permitted):
         lines = [s if permitted(s) else _HIDDEN for s in row['text'].splitlines() if s.strip()]
         if not any(s != _HIDDEN for s in lines):
             continue
-        metadata = {key: row[key] for key in ('id', 'title', 'version', 'kind')}
+        metadata = {key: row[key] for key in ('id', 'title', 'version', 'kind', 'filename')}
         for doc in _parts(metadata, lines, question):
             key = updates.identity(doc) if kind == 'notice' else (doc['id'], ())
             groups[key].append(doc)

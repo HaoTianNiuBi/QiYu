@@ -38,12 +38,13 @@ import { PlanningCards } from "./PlanningCards";
 import type { PlanningView } from "./PlanningPanel";
 import type { ArchiveTab } from "./ArchivePanel";
 import { ReminderCards } from "./ReminderCards";
-import { actOnReminder, connect, eraseConversation, readWorkspaceDataState, sendTurn, extractionLabels, setConversationDeleted,
+import { planningRequest, actOnReminder, connect, eraseConversation, readWorkspaceDataState, sendTurn, extractionLabels, setConversationDeleted,
   readModelStatus, readPendingChallenge, leaveChallengeScope, resolveChallenge, useWorkspace } from "./api";
-import type { TurnRequest, ModelStatus, Challenge, ChallengeDecision, Memory, ReminderAction } from "./api";
+import type { ChatPlan, PlanSlot, TurnRequest, ModelStatus, Challenge, ChallengeDecision, Memory, ReminderAction } from "./api";
 import { useDaily } from "./daily";
 import type { BriefItem } from "./daily";
 import type { TodayView } from "./Today";
+import type { SelectedSlot } from "./Agenda";
 import type { KnowledgeView } from "./KnowledgePanel";
 import "./knowledge.css";
 
@@ -85,7 +86,15 @@ export default function App() {
   const [mode, setMode] = useState<Mode>("分析");
   const [text, setText] = useState("");
   const [webSearch, setWebSearch] = useState(false);
-  const [assistant, setAssistant] = useState<string>();
+  const [assistant, setAssistant] = useState<{
+    library: string; question: string; online: boolean; data?: ChatPlan; confirm?: boolean;
+  }>();
+  // One live handoff only. Do not put a pending action into saved chats or browser history.
+  const [plan, setPlan] = useState<{
+    library: string; question: string; online: boolean; data: ChatPlan; entry: string;
+  }>();
+  const [selectedSlot, setSelectedSlot] = useState<SelectedSlot>();
+  const openingSlot = useRef(0);
   const [busy, setBusy] = useState(false);
   const [replyPreview, setReplyPreview] = useState<{ conversation: string; text: string }>();
   const followReply = useRef(true);
@@ -133,13 +142,20 @@ export default function App() {
   const chat = state.conversations.find((c) => c.id === activeId);
   const typingText = replyPreview?.conversation === activeId ? replyPreview.text : "";
   const currentScope = chat ? chat.library : scope;
-  useEffect(() => { setAssistant(undefined); }, [currentScope, activeId, knowledgeOpen, archiveOpen]);
+  useEffect(() => {
+    setAssistant(undefined);
+    setPlan(undefined);
+  }, [currentScope, activeId, knowledgeOpen, archiveOpen]);
   const view = knowledgeTarget?.view;
   const todayOpen = view === "today" || view === "agenda" || view === "watch";
   const pageScope = knowledgeOpen
     ? (state.libraries.find(l => l.id === (knowledgeTarget?.library ?? currentScope))?.id ?? null)
     : currentScope;
   const pageLibrary = state.libraries.find(l => l.id === pageScope);
+  useEffect(() => {
+    openingSlot.current++;
+    if (view !== "agenda" || selectedSlot?.library !== pageScope) setSelectedSlot(undefined);
+  }, [activeId, pageScope, view, archiveOpen, assistant, selectedSlot]);
   const currentMode = chat?.mode || mode;
   const segment = chat?.entries.filter((entry) => entry.role === "divider").at(-1)?.id || chat?.id;
   const challenge = pendingChallenge?.segment === segment && pendingChallenge?.library === currentScope
@@ -169,6 +185,9 @@ export default function App() {
       setAllChats(false);
       setShowDeleted(false);
       setPlanningView(undefined);
+      setPlan(undefined);
+      setSelectedSlot(undefined);
+      setAssistant(undefined);
       setArchivePanel(undefined);
       setKnowledgeTarget(undefined);
       if (location.hash === "#archive" || knowledgeRoute()) history.replaceState(null, "", location.pathname + location.search);
@@ -438,6 +457,8 @@ export default function App() {
   }
   async function runTurn(request: TurnRequest) {
     setBusy(true);
+    setPlan(undefined);
+    openingSlot.current++;
     const typing = createTyping(request.conversation);
     updateChat(request.conversation, (c) => ({
       ...c,
@@ -450,7 +471,13 @@ export default function App() {
     try {
       const result = await sendTurn(request, state.libraries, typing.receive);
       const isReminder = result.provider === "local-reminder";
-      if (!isReminder && !["local-confirmation", "local-school"].includes(result.provider)) await typing.finish(result.text);
+      if (result.planning && request.library) {
+        setPlan({library: request.library, entry: "reply-" + request.id, question: request.text,
+          data: result.planning, online: Boolean(request.webSearch)});
+      }
+      if (!isReminder && !["local-confirmation", "local-school", "local-memory", "local-planning"].includes(result.provider)) {
+        await typing.finish(result.text);
+      }
       setServiceReady(true);
       if (result.provider === "deepseek") setModelStatus({
         provider: "deepseek", configured: true, model: result.model || "deepseek-flash",
@@ -584,6 +611,23 @@ export default function App() {
   }
   function openToday(library = pageScope, view: TodayView = "today") {
     openKnowledge(library, {view});
+  }
+  async function openSlot(library: string, slot: PlanSlot, title: string, version: string) {
+    const current = ++openingSlot.current;
+    try {
+      const latest = await planningRequest<{version: string}>(library, "assistant/version");
+      if (current !== openingSlot.current) return;
+      if (latest.version !== version) {
+        setPlan(undefined);
+        message.info("日程或依据已变化，请重新核对。");
+        return;
+      }
+      setAssistant(undefined);
+      setSelectedSlot({...slot, title, version, library, key: uid()});
+      openToday(library, "agenda");
+    } catch {
+      if (current === openingSlot.current) message.error("暂时无法核对空档，请重试。");
+    }
   }
   function openBriefSource(item: BriefItem) {
     if (item.kind === "deadline") openKnowledge(pageScope, {file: item.id});
@@ -915,6 +959,8 @@ export default function App() {
               正在连接本地服务。如果长时间没有响应，请检查服务并刷新页面。</p> :
               <Today key={JSON.stringify([workspaceData.current.workspace, pageLibrary.id])} daily={daily}
                 library={pageLibrary} libraries={state.libraries} view={view}
+                selectedSlot={selectedSlot?.library === pageLibrary.id ? selectedSlot : undefined}
+                onSlotHandled={() => setSelectedSlot(undefined)}
                 onView={openToday} onSource={openBriefSource} onDone={id => updateReminder(id,"done")}
                 onKnowledge={school => openKnowledge(pageLibrary.id, {school})}
                 onMemory={id => openLedger(pageLibrary.id, id)} onChanged={syncWorkspaceData} />}
@@ -995,11 +1041,30 @@ export default function App() {
                         {e.role === "assistant" ? "栖语" : state.name}
                         {e.role === "assistant" && (
                           <span>{e.provider === "deepseek" ? "DeepSeek"
+                            : e.provider === "local-memory" || e.provider === "local-planning" ? "本地"
                             : e.provider === "local-knowledge" || e.provider === "local-school" ? "资料核对" : "规则回复"}
                             {" · "}{e.challengeConfirmed ? "挑战 · 已确认" : e.behavior || "分析"}</span>
                         )}
                       </div>
                       <div className="message-text">{e.text}</div>
+                      {plan && plan.entry === e.id && plan.library === currentScope && (
+                        <div className="chat-plan">
+                          {plan.data.review && <>
+                            <button type="button" disabled={busy} onClick={() => setAssistant({...plan, confirm: true})}>
+                              <CheckOutlined /> {Object.keys(plan.data.suggested).length ? "按此核对" : "核对条件"}
+                            </button>
+                            {!!Object.keys(plan.data.suggested).length && <button type="button" disabled={busy}
+                              onClick={() => setAssistant(plan)}>修改条件</button>}
+                          </>}
+                          {plan.data.calendar?.slots.map(slot => (
+                            <button type="button" key={slot.start} disabled={busy} onClick={() =>
+                              void openSlot(plan.library, slot, plan.data.calendar!.title, plan.data.version)}>
+                              <CalendarOutlined /> {plan.data.calendar!.slots.length === 1 ? "排入日程" :
+                                slot.start.slice(5).replace("T", " ")}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                       {!!e.webSources?.length && (
                         <details className="web-sources">
                           <summary>{e.webSourcesCited ? "网页来源" : "搜索结果"} · {e.webSources.length}</summary>
@@ -1206,7 +1271,7 @@ export default function App() {
                 <div className="composer-actions">
                   {currentScope && <Tooltip title="竞赛助手">
                     <button type="button" className="web-search-toggle contest-open" aria-label="竞赛助手"
-                      aria-haspopup="dialog" disabled={busy} onClick={() => setAssistant(currentScope)}>
+                      aria-haspopup="dialog" disabled={busy} onClick={() => setAssistant({library: currentScope, question: text, online: webSearch})}>
                       <CompassOutlined /> <span className="web-search-label">竞赛</span>
                     </button>
                   </Tooltip>}
@@ -1274,13 +1339,17 @@ export default function App() {
           </>}
         </main>
       </div>
-      {assistant && assistant === currentScope && pageLibrary && !knowledgeOpen && !archiveOpen &&
+      {assistant && assistant.library === currentScope && pageLibrary && !knowledgeOpen && !archiveOpen &&
         <Suspense fallback={null}>
-          <ContestAssistant key={assistant} library={pageLibrary} initial={text}
-            configured={Boolean(modelStatus?.configured)} online={webSearch}
+          <ContestAssistant key={assistant.library} library={pageLibrary} initial={assistant.question}
+            resume={assistant.data} confirm={assistant.confirm}
+            configured={Boolean(modelStatus?.configured)} online={assistant.online}
             onClose={() => setAssistant(undefined)}
-            onFile={file => { setAssistant(undefined); openKnowledge(assistant, {file}); }}
-            onAgenda={() => { setAssistant(undefined); openToday(assistant, "agenda"); }} />
+            onFile={file => { setAssistant(undefined); openKnowledge(assistant.library, {file}); }}
+            onAgenda={(slot, title, version) => {
+              if (slot) void openSlot(assistant.library, slot, title, version);
+              else { setAssistant(undefined); openToday(assistant.library, "agenda"); }
+            }} />
         </Suspense>}
       {ledgerOpen && <Suspense fallback={null}><MemoryLedger
         open={ledgerOpen}

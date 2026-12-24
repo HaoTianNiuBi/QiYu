@@ -130,6 +130,34 @@
 .challenge-card blockquote { margin: 8px 0; overflow-wrap: anywhere; }
 .workflow-meta { display: flex; gap: 10px; align-items: center; margin: 0 0 12px; color: #506149; font-size: 12px; }
 .workflow-link { border: 0; background: none; color: #315b40; cursor: pointer; text-decoration: underline; }
+.chat-plan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.chat-plan button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 2px;
+  min-height: 34px;
+  border: 0;
+  color: var(--green);
+  font-size: 13px;
+  font-weight: 500;
+  background: transparent;
+  cursor: pointer;
+}
+.chat-plan button:first-child {
+  padding-inline: 11px;
+  border: 1px solid var(--sage-line);
+  border-radius: 7px;
+  background: var(--sage-field);
+}
+.chat-plan button:hover { text-decoration: underline; }
+.chat-plan button:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.chat-plan button:disabled { opacity: .65; cursor: wait; }
 .followup-list { display: grid; gap: 8px; margin: 0 0 20px; }
 .followup-list h2 { margin: 0; font-size: 15px; color: #315b40; }
 .reminder-cancel { margin-inline-start: 10px; }

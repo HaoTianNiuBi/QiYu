@@ -342,15 +342,15 @@ DEADLINE_QUERY = re.compile(r'截止|截至|还(?:有|剩)(?:几|多少)天|什�
 RESUME_QUERY = re.compile(r'简历|履历|自我介绍|个人陈述|求职|面试介绍')
 RECOMMEND_QUERY = re.compile(r'(?:推荐|适合|机会|能(?:参加|报名)).{0,20}(?:比赛|竞赛|项目)|(?:比赛|竞赛|项目).{0,20}(?:推荐|适合|机会|能参加)')
 SCHOOL_QUESTION = re.compile(
-    r'(?:(?:你(?:还)?(?:记得|知道))?我(?:现在)?(?:是(?:哪(?:所|个)?|什么)(?:学校|大学|学院)(?:的)?|'
-    r'(?:在|就读于|来自)(?:哪(?:所|个)?|什么)(?:学校|大学|学院)(?:(?:读书|上学|就读|读))?|'
-    r'(?:在)?(?:哪儿|哪里|哪)(?:读书|上学|上大学))|我(?:的)?学校(?:是(?:哪(?:所|个)?|什么)(?:学校|大学|学院)?|叫什么))'
+    r'(?:(?:你(?:还)?(?:记得|知道))?我(?:现在|目前|转学后)?(?:是(?:哪(?:所|个)?|什么)(?:学校|大学|学院)(?:的)?|'
+    r'(?:在|就读于|来自)(?:哪(?:所|个)?|什么)(?:学校|大学|学院)(?:(?:读书|上学|就读|读(?:大[一二三四五])?))?|'
+    r'(?:在)?(?:哪儿|哪里|哪)(?:读书|上学|上大学|读大[一二三四五]))|我(?:的)?学校(?:是(?:哪(?:所|个)?|什么)(?:学校|大学|学院)?|叫什么))'
     r'(?:的?吗|呢|呀|啊)?[。？?！!]*'
 )
 SCHOOL_AFFILIATION = re.compile(
     r'(?:我(?:现在|目前)?(?:就读于|毕业于|读的是)|我的学校是|本人就读于).{1,45}(?:大学|学院|学校|中学|职校|高专)|'
     r'我(?:现在|目前)?(?:是.{1,45}(?:大学|学院|学校|中学|职校|高专)(?:的(?:学生)?|学生)|'
-    r'在.{1,45}(?:大学|学院|学校|中学|职校|高专)(?:读书|上学|就读))'
+    r'在.{1,45}(?:大学|学院|学校|中学|职校|高专)(?:读书|上学|就读|(?:上|读)(?:大|研)[一二三四五]))'
 )
 PERSONAL_REFERENCE = re.compile(
     r'(?:我(?:(?:的|有哪些|有什么).{0,4}(?:学校|资料|证书|奖项|经历|偏好|条件|情况|目标)|'
@@ -397,7 +397,8 @@ def _kind_for(query):
 
 
 def asks_own_school(text):
-    return bool(SCHOOL_QUESTION.fullmatch(text.strip()))
+    direct = re.sub(r'[？?。，,！!\s]+(?:请)?(?:只)?(?:用|说|回答)?一句话(?:回答)?[。！!]*$', '', text.strip())
+    return bool(SCHOOL_QUESTION.fullmatch(direct))
 
 
 def personal_opportunity(text):
@@ -480,9 +481,19 @@ def evidence(c, who, bid, query, permitted, *, include_awards=False):
         focused = attachment_layout.focus(query, short)
         if not (focused or title_score or best or related or (broad and row['kind'] == target) or personal_award):
             continue
+        certificates = (list(attachment_layout.certificates(short)) if
+                        row['kind'] == 'award' and RESUME_QUERY.search(query) and not focused else [])
         if focused:
             quote = focused
             located.add(row['id'])
+        elif certificates and not re.search(r'第\s*\d+\s*页|图\s*\d+', query):
+            blocks = []
+            for _, _, block in certificates:
+                if len(block) + sum(len(b) + 3 for b in blocks) <= 1700 and permitted(block):
+                    blocks.append(block)
+            if not blocks:
+                continue
+            quote = '\n…\n'.join(blocks)
         elif len(lines) <= 9 and len(short) <= 620 and permitted(short):
             quote = short
         else:

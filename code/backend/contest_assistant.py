@@ -17,6 +17,7 @@ import contest_time
 import evidence_checks
 import knowledge
 import knowledge_web
+import memory_policy
 import notice_updates
 import opportunity_records
 
@@ -33,14 +34,58 @@ _OFFLINE = re.compile(r'离线|只在本地|仅在本机|不要(?:外发|调用�
 _CAMPUS = re.compile('学校|官网|最新|校内|校园|联网|近期|公告|竞赛|比赛|报名|赛项|杯')
 _NO_AWARD = re.compile(r'(?<!能)(?:不要|别|不|无需|不用|不需要)(?:再|去)?(?:查|看|用|读|参考|检索|使用|读取)?'
                        r'(?:询)?(?:我上传的|我的|个人|任何|已有|本地)?(?:证书|获奖|奖状|四级|六级)')
-_NO_AGENDA = re.compile(r'(?<!能)(?:不要|别|不|无需|不用|不需要)(?:再|去)?(?:查|看|用|排|找|安排|读取|参考|排查)?'
-                        r'(?:询)?(?:我的|本周|明天|任何|已有|当前)?(?:空档|日程|找时间|安排时间)')
+_NO_AGENDA = re.compile(r'(?<!能)(?:不要|别|不|无需|不用|不需要)(?:再|去)?(?:查|看|用|查看|使用|访问|打开|调取|排|找|安排|读取|参考|排查|结合|根据)?'
+                        r'(?:询)?(?:我的|本周|明天|任何|已有|当前|本库|个人|今天|的){0,3}(?:空档|日程|日历|课表|找时间|安排时间)')
+
+
+_LOOK_FOR_TIME = re.compile(
+    r'空[档闲当]|空余时间|什么时候有空|(?:有空|有时间)(?:吗|么|开会|碰面|聚一聚)|哪.{0,7}(?:有空|能开会)|'
+    r'(?:找|查|排|留|挤|腾|抽|约).{0,15}(?:分钟|刻钟|小时|时间段)|'
+    r'(?:有哪|哪段|什么时间|什么时候|几点|有没有|能否|能不能|连续|连着).{0,12}(?:分钟|刻钟|小时).{0,10}(?:能|可以|开会|碰面|复习|用来|吗|[？?])|'
+    r'(?:帮我|给我|请).{0,5}(?:找时间|排程|排.{0,3}日程|安排.{0,8}(?:时间|会议))')
+_CONTEST = re.compile(r'比赛|竞赛|赛事|参赛|大赛|[\u3400-\u9fffA-Za-z0-9]{2,}杯|报名资格')
+_PERSONAL_ENTRY = re.compile(r'能不能报|可不可以报|能否报|能报|可以报|报得了|能不能参加|能否参加|可以参加|能参赛|'
+                             r'(?:我|我们|帮我|核对|核实).{0,12}(?:有资格|符合|参赛资格|报名条件|报名资格)')
+_NO_TIME = re.compile(r'(?:别|无需|不要|不需要|不用|不必|禁止).{0,5}(?:日历|查日程|看日程|找空[闲档]|空闲时间|排程)')
+_STORY = re.compile(r'假设|假如|如果|例如|比如|扮演|他说|她说|转述|[“”「」"]')
+
+
+def wants_schedule(text):
+    return bool((_SCHEDULE.search(text) or _LOOK_FOR_TIME.search(text))
+                and not (_NO_AGENDA.search(text) or _NO_TIME.search(text)))
+
+
+def chat_intent(text):
+    """Only an actual request should route out of ordinary conversation."""
+    if (_ONLY_PUBLIC.search(text) or memory_policy.declines_context(text) or len(text.strip()) > 500
+            or re.search(r'提醒我|记得提醒|[别不]忘了提醒|什么是|怎么用|解释一下|[他她]说|翻译|写(?:个|一段|一篇)故事', text)):
+        return False
+    if wants_schedule(text) and _LOOK_FOR_TIME.search(text):
+        return bool(re.search(r'请|帮我|给我|查|看一下|排|找|有没有|哪|多少|什么时候|几点|能不能|可以吗|腾|留|抽|挤|'
+                              r'(?:有空|有时间|有空档|有空闲)(?:吗|么)|'
+                              r'(?:分钟|小时|刻钟|空档|空当)(?:[？?]|.{0,8}(?:能|可以)(?:开会|碰面|安排))', text))
+    return bool(_CONTEST.search(text) and _PERSONAL_ENTRY.search(text) and not _STORY.search(text))
+
+
+def _title(text):
+    # Carry the activity, never a full question, source excerpt or appointment title.
+    event = re.search(r'([\u3400-\u9fffA-Za-z0-9]{2,10}杯)', text)
+    prefix = re.split(r'我们|能不能|可以|参加|准备|报名|报|为了|核对|开会|那个|关于|我|查一下|能否|能', event[1])[-1] if event else ''
+    if len(prefix) < 3:
+        prefix = ''
+    if re.search('开会|碰头|开个会|会议|组会|团队讨论', text):
+        return (prefix + ' · ' if prefix else '') + '开会'
+    if event or re.search('竞赛|参赛|比赛', text):
+        return (prefix + ' · ' if prefix else '') + '准备参赛材料'
+    activity = re.search(r'复习(?:英语|数学|高数|四级|六级)?|整理(?:资料|材料|笔记)|准备答辩|练习听力|写作业|写报告|自习|跑步|健身|练琴|画画', text)
+    return activity[0] if activity else '预留时间'
 
 
 class Question(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
 
     question: str = Field(min_length=1, max_length=500)
+    revision: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     online: bool = Field(default=False, strict=True)
     model: bool = Field(default=False, strict=True)
     year: int | None = Field(default=None, ge=1, le=5, strict=True)
@@ -49,12 +94,14 @@ class Question(BaseModel):
 
 def _tools(body):
     q = body.question
-    public = bool(_ONLY_PUBLIC.search(q))
+    public = bool(_ONLY_PUBLIC.search(q) or memory_policy.declines_context(q))
     wants_online = bool(body.online and (public or _CAMPUS.search(q)) and not knowledge_web.declines_web(q))
     if public:
         return {'official'} if wants_online else set(), ['official'] if wants_online else []
-    schedule = _SCHEDULE.search(q) and not _NO_AGENDA.search(q)
-    qualify = bool(_QUALIFY.search(q) or re.search('哪些比赛|参加.*赛|只看(?:线上|线下|周末|工作日)', q))
+    schedule = wants_schedule(q)
+    if schedule and not (_CONTEST.search(q) or _CERT.search(q) or re.search(r'证书|报名|截止前|提交前|竞赛通知|查官网', q)):
+        return {'schedule'}, ['schedule']
+    qualify = bool(_QUALIFY.search(q) or _PERSONAL_ENTRY.search(q) or re.search('哪些比赛|参加.*赛|只看(?:线上|线下|周末|工作日)', q))
     awards = not _NO_AWARD.search(q)
     check = bool(_CERT.search(q)) and awards
     competition = bool(_CAMPUS.search(q) or qualify or re.search(r'材料|通知|复赛|提交|截止|活动|大赛', q))
@@ -112,13 +159,64 @@ def _current_filters(text, records):
     return active
 
 
-def _version(c, who, bid, permissions, safe):
+def profile_rows(records, safe):
+    """Candidates must be stated by the user. An active record alone is not confirmation."""
+    rows = []
+    for item in records:
+        if item['status'] != 'active' or item['kind'] != 'fact':
+            continue
+        content = item['content']
+        source = item['sourceMessage']['text']
+        if not safe(content) or not safe(source) or _STORY.search(source):
+            continue
+        year, team = evidence_checks.stated_profile(content)
+        if year or team:
+            rows.append({'id': item['id'], 'version': item['version'], 'year': year, 'team': team,
+                         'context': source if item['version'] == 1 else content})
+    return rows
+
+
+def _suggested(rows, question, cards, confirmed):
+    fields = {rule.get('field') for card in cards for rule in card['checks'] if rule['state'] == 'unknown'}
+    suggestions, citations = {}, []
+    if _STORY.search(question) or memory_policy.declines_context(question):
+        return suggestions, citations
+    for field in ('year', 'team'):
+        if field not in fields or confirmed[field]:
+            continue
+        choices = {}
+        for row in rows:
+            if not row[field]:
+                continue
+            if field == 'team':
+                # A team named for another cup is not this application's team.
+                labels = re.findall(r'([\u3400-\u9fffA-Za-z0-9]{2}杯)', row['context'])
+                if labels and not any(label in question or any(label in card['title'] for card in cards)
+                                      for label in labels):
+                    continue
+            choices.setdefault(row[field], row['id'])
+        if len(choices) == 1:
+            value, mid = next(iter(choices.items()))
+            suggestions[field] = value
+            if mid not in citations:
+                citations.append(mid)
+    return suggestions, citations
+
+
+def state(c, who, bid, permissions, safe, records):
+    profiles = profile_rows(records, safe)
+    version = _version(c, who, bid, permissions, safe, profiles)
+    return version, safe, profiles
+
+
+def _version(c, who, bid, permissions, safe, profiles):
     files = [tuple(row) for row in c.execute("""SELECT id, version, status, updated FROM knowledge_files
         WHERE owner=? AND bid=? ORDER BY id""", (who, bid))]
     times = [tuple(row) for row in c.execute("""SELECT id, version, start, end FROM agenda_items
         WHERE owner=? AND bid=? ORDER BY id""", (who, bid))]
     day = agenda._now().date().isoformat()
-    parts = (who, bid, day, permissions, files, times, knowledge.school(c, who, bid),
+    parts = (who, bid, day, permissions, files, times, [(r['id'], r['version']) for r in profiles],
+             knowledge.school(c, who, bid),
              _preferences(c, who, bid, safe, day))
     payload = json.dumps(parts, ensure_ascii=False, sort_keys=True).encode()
     return hmac.new(_SESSION_KEY, payload, hashlib.sha256).hexdigest()
@@ -170,10 +268,11 @@ def _find_slots(c, who, bid, text, notices, cards, now):
 class Run:
     """Open a short transaction per read. Never hold SQLite during network I/O."""
 
-    def __init__(self, scope, request, bid, body, permissions, categories):
+    def __init__(self, scope, request, bid, body, read_state):
         self.scope, self.request, self.bid, self.body = scope, request, bid, body
-        self.permissions, self.categories = permissions, categories
-        self.version = ''
+        self.read_state = read_state
+        self.version = body.revision or ''
+        self.profiles, self.citations = [], []
         self.model_allowed = body.model and not _OFFLINE.search(body.question)
         self.allowed, self.plan = _tools(body)
         year, team = evidence_checks.stated_profile(body.question)
@@ -188,13 +287,7 @@ class Run:
     @contextmanager
     def read(self):
         with self.scope(self.request, self.bid) as (c, who):
-            access = self.permissions(c, who)
-
-            def safe(value):
-                return knowledge.file_line_allowed(value, lambda text: all(
-                    access.get(key, False) for key in self.categories(text)))
-
-            stamp = _version(c, who, self.bid, access, safe)
+            stamp, safe, self.profiles = self.read_state(c, who, self.bid)
             if self.version and stamp != self.version:
                 raise HTTPException(409, _STALE)
             self.version = stamp
@@ -268,28 +361,104 @@ class Run:
         yield {'type': 'done', 'result': result}
 
     def result(self):
+        confirmed = {'year': self.year, 'team': self.team}
+        suggested, self.citations = _suggested(self.profiles, self.body.question, self.cards, confirmed)
+        if self.slot:
+            self.slot['title'] = _title(self.body.question)
         return {'version': self.version, 'mode': self.mode, 'modelNote': self.model_note,
                 'sources': review.excerpts(self.notices + self.awards),
                 'web': self.sites, 'webNote': self.web_note or (
                     '联网未开启，未查官网。' if '官网' in self.body.question and not self.body.online else ''),
                 'cards': self.cards, 'calendar': self.slot,
                 'preferences': _current_filters(self.body.question, self.prefs) if self.cards else {},
-                'input': {'year': self.year, 'team': self.team}}
+                'input': confirmed, 'suggested': suggested}
 
 
-def register(app, scope, permissions, categories):
+def _check_summary(card, suggested, preferences):
+    checks = card['checks']
+    missing = [r['label'] for r in checks if r['state'] == 'unknown' and r.get('field') not in suggested]
+    failed = [r['label'] + (f"（{r['rule']}）" if r.get('rule') else '')
+              for r in checks if r['state'] == 'no']
+    for key, value in preferences.items():
+        if key not in ('venue', 'timing'):
+            continue
+        if card[key] == 'unknown':
+            missing.append('活动形式待核实' if key == 'venue' else '活动时间待核实')
+        elif card[key] not in ('both', value):
+            failed.append('不符合本次形式偏好' if key == 'venue' else '不符合本次时段偏好')
+    if failed:
+        status = '、'.join(failed)
+    elif missing:
+        status = '、'.join(missing)
+    elif card['state'] == 'ok':
+        status = '已核条件相符'
+    else:
+        status = '条件待确认'
+    due = f"。报名截止 {card['due']}" if card['due'] else ''
+    return f"《{card['title']}》{status}{due}。"
+
+
+def chat_reply(scope, who, bid, text, online, read_state):
+    """Use the same read-only checks as the panel. No transcript or agenda leaves this device."""
+    if not bid:
+        return {'text': '请先选择要核对的记忆库。', 'provider': 'local-planning', 'behavior': '本地核对', 'citations': []}
+    question = Question(question=text, online=online)
+    run = Run(scope, who, bid, question, read_state)
+    run.prepare()
+    for event in run.events():
+        if event['type'] == 'done':
+            result = event['result']
+    calendar, cards, suggested = result['calendar'], result['cards'], result['suggested']
+    lines = [_check_summary(card, suggested, result['preferences']) for card in cards[:3]]
+    if len(cards) > 3:
+        lines.append('其余项目可在核对条件时查看。')
+    if not cards and 'eligibility' in run.executed:
+        lines.append('当前库没找到对应通知，报名资格待核实。')
+    if suggested:
+        items = []
+        if 'year' in suggested:
+            items.append('大' + '一二三四五'[suggested['year'] - 1])
+        if 'team' in suggested:
+            items.append(f"{suggested['team']} 人组队")
+        lines.append(f"你上次提到的是{'、'.join(items)}，这次也一样吗？")
+    if result['webNote']:
+        lines.append(result['webNote'])
+    slots = calendar['slots'] if calendar else []
+    if slots:
+        times = '、'.join(s['start'].replace('T', ' ') + '–' + s['end'][11:] for s in slots)
+        lines.append(f"{times} 有空，连续 {calendar['duration']} 分钟。尚未保存。")
+    elif calendar and calendar['note'] and not (not cards and lines and '未找到可核对的公告' in calendar['note']):
+        lines.append(calendar['note'])
+    files = result['sources']
+    reply = {'text': '\n'.join(lines) or '缺少可核对的依据，请先补充通知。',
+             'provider': 'local-planning', 'behavior': '核对' if 'eligibility' in run.executed else '日程',
+             'citations': run.citations, 'knowledge_versions': {d['id']: d['version'] for d in files}}
+    if files:
+        reply['knowledgeSources'] = files
+    if result['web']:
+        reply['webSources'] = [{'number': i, 'title': page['title'], 'url': page['url']}
+                               for i, page in enumerate(result['web'], 1)]
+        reply['webSourcesCited'] = True
+    if cards or slots:
+        reply['planning'] = {'version': result['version'], 'review': bool(cards),
+                             'input': result['input'], 'suggested': suggested,
+                             'calendar': calendar if slots else None}
+    return reply
+
+
+def register(app, scope, read_state):
     path = '/api/planning/{bid}/assistant'
 
     @app.get(path + '/version')
     def current(bid: str, request: Request, response: Response):
         response.headers['Cache-Control'] = 'private, no-store'
-        run = Run(scope, request, bid, Question(question='核对'), permissions, categories)
+        run = Run(scope, request, bid, Question(question='核对'), read_state)
         with run.read():
             return {'version': run.version}
 
     @app.post(path)
     def assist(bid: str, body: Question, request: Request):
-        run = Run(scope, request, bid, body, permissions, categories)
+        run = Run(scope, request, bid, body, read_state)
         run.prepare()
 
         def stream():

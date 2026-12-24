@@ -33,7 +33,17 @@ export type MemoryImpact = {
   id: string; quote: string; omitted: string; reason: string; version: number;
   source?: KnowledgeSource; webSource?: WebSource;
 };
+export type PlanSlot = { start: string; end: string };
+export type PlanCalendar = { title: string; duration: number; note: string; slots: PlanSlot[] };
+export type ChatPlan = {
+  version: string;
+  review: boolean;
+  input: import("./contestScenario").Sample;
+  suggested: import("./contestScenario").Sample;
+  calendar: PlanCalendar | null;
+};
 export type TurnResult = {
+  planning?: ChatPlan;
   provider: string;
   model?: string;
   text: string;
@@ -441,6 +451,7 @@ export const extractionLabels: Record<string, string> = {
   recorded: "已记入台账",
   no_match: "未形成记忆",
   duplicate: "已有同类记录",
+  renewed: "已更新有效期",
   unbound: "未绑定记忆库",
   sensitive_skipped: "敏感内容未记忆",
   failed: "处理失败",

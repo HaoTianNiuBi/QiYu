@@ -31,13 +31,17 @@ function Root() {
   // Disable Ant's motion lifecycle too. CSS alone suppresses the animation-end event.
   const trial = React.useSyncExternalStore(subscribeRoute, () => location.hash === "#trial");
   const reduceMotion = React.useSyncExternalStore(subscribeMotion, () => reduced.matches);
+  // Ant inserts a motion provider the first time motion is disabled. Mount it
+  // before the first paint so changing the OS preference won't remount App.
+  const [motionReady, setMotionReady] = React.useState(false);
+  React.useLayoutEffect(() => { setMotionReady(true); }, []);
   return (
     <ConfigProvider
       locale={zhCN}
       select={{ className: "qiyu-select", classNames: { popup: { root: "qiyu-select-menu" } } }}
       theme={{
         token: {
-          motion: !reduceMotion,
+          motion: motionReady && !reduceMotion,
           colorPrimary: "#356451",
           colorText: "#253b31",
           // Shared by Ant controls and native fields through --ant-color-*.

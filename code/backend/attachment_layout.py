@@ -283,6 +283,29 @@ def row_name(line):
 _PAGE = re.compile(r'(?m)^【第\s*(\d+)\s*页】$')
 
 
+_PROJECT = re.compile(r'(?:获奖项目|项目名称|作品名称|获奖作品)[:：]([^；;\n]{2,55})(?=[；;\n]|$)')
+_PRIZE = re.compile(r'(?:奖项等级|获奖等级|奖励等级|奖项)[:：]([^；;\n]{1,50})')
+
+
+def certificates(text):
+    """Keep an identified project with its prize, issuer and original page."""
+    page = ''
+    for part in re.split(r'(?m)(?=^【第\s*\d+\s*页】|^【图\s*\d+)', text):
+        if marker := _PAGE.match(part):
+            page = marker[0] + '\n'
+        figure = re.match(r'【图\s*\d+[^】\n]*】', part)
+        prefix = page + (figure[0] + '\n' if figure else '')
+        projects = list(_PROJECT.finditer(part))
+        for index, project in enumerate(projects):
+            end = projects[index + 1].start() if index + 1 < len(projects) else len(part)
+            block = part[project.start():end]
+            prizes = _PRIZE.findall(block)
+            if len(prizes) == 1:
+                fields = [line for line in block.splitlines() if re.search(
+                    r'^(?:获奖项目|项目名称|作品名称|获奖作品|奖项等级|获奖等级|奖励等级|奖项|颁发单位|发证机关|发证单位|颁奖单位)[:：]', line)]
+                yield project[1].strip(), prizes[0].strip(), prefix + '\n'.join(fields)
+
+
 def focus(question, text):
     """Keep page numbers when extracting one authorized row or illustration."""
     requested = re.search(r'第\s*(\d+)\s*页', question)

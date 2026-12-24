@@ -12,7 +12,9 @@ def open_challenge(client, monkeypatch, mode='挑战', statement='我决定每�
     original, _ = send(client, statement)
     memory_id = original.json()['created'][0]
     monkeypatch.setattr(main, 'nominate_challenge', lambda text, memories, mode: memory_id)
-    result, payload = send(client, '我决定停止学习英语。', mode=mode)
+    # The permission case must challenge its own health goal, not ask for an unrelated record.
+    revision = '我决定停止记录健康状态。' if '健康' in statement else '我决定停止学习英语。'
+    result, payload = send(client, revision, mode=mode)
     card = client.get('/api/challenges/pending', params={
         'conversation': payload['conversation'], 'segment': payload['segment'],
     }).json()

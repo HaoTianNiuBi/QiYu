@@ -87,6 +87,8 @@
   font-weight: 500;
 }
 .contest-results :is(button, a):hover { text-decoration: underline; }
+.contest-slots button { min-height: 30px; font-variant-numeric: tabular-nums; }
+.contest-slots .anticon { margin-left: 5px; }
 .contest-results blockquote {
   margin: 4px 0 8px;
   padding: 8px 12px;

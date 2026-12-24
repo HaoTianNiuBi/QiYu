@@ -118,3 +118,103 @@ def test_an_old_citation_cannot_support_a_superseded_deadline():
     docs[1].update(title=ORIGINAL + '补充通知', quote='报名截止2027年2月12日。')
     conflict = check.verify({'text': '报名截止2月12日。', 'knowledgeSources': docs}, ASK, docs)
     assert '冲突' in conflict['text']
+
+
+OUTING = '周六去写生，按我的习惯我应该几点到、带什么？'
+INVITE = {'kind': 'notice', 'id': 'n', 'title': '写生', 'quote': '周六上午九点在青竹楼集合。自带铅笔。'}
+PREF = {'id': 'pref', 'content': '我喜欢提前十分钟到场。'}
+
+
+def grounded(text, query=OUTING, files=(INVITE,), memories=(PREF,)):
+    draft = {'text': text, 'citations': [], 'knowledgeSources': list(files), 'provider': 'model'}
+    return check.verify(draft, query, files, memories=memories)
+
+
+@pytest.mark.parametrize('target', ['8:50', '08：50', '八点五十分', '上午8点50分'])
+def test_time_suggestion_must_be_a_reproducible_inference(target):
+    text = f'通知原定 09:00 集合，按你习惯提前十分钟，建议{target}到场。'
+    result = grounded(text)
+    assert result['text'] == text and result['citations'] == ['pref']
+    assert not check.annotated_errors(text + '[资料:n]', [INVITE], [PREF], OUTING)
+
+
+@pytest.mark.parametrize('answer', [
+    '9:00集合，你提前十分钟，建议八点五十一分到达。', '九点集合，提前10分钟，建议8:51到场。',
+    '9:00集合，提前5分钟，建议8:50到场。', '通知规定08:50到场，九点集合，提前十分钟。',
+    '约定09:00，提前10分钟，08:50是报名截止时间。', '建议提前十分钟，8:50到达。',
+])
+def test_wrong_times_or_a_suggestion_presented_as_a_fact_are_blocked(answer):
+    assert '暂不下结论' in grounded(answer)['text']
+
+
+@pytest.mark.parametrize('query,answer', [
+    (OUTING, '周六上午09:00在青竹楼集合，按你提前十分钟的习惯，建议08:50到达（这是推算，不是通知要求）。'),
+    ('周末社团出去画画，我出门前该准备什么？', '周六上午九点在青竹楼集合，习惯提前十分钟到，可以按八点五十分到集合点来安排。')
+])
+def test_explaining_the_time_calculation_is_allowed(query, answer):
+    assert grounded(answer, query)['text'] == answer
+
+
+def test_time_needs_authorized_unambiguous_sources():
+    text = '九点集合，按习惯提前十分钟，建议八点五十到场。'
+    other = {**PREF, 'id': 'different', 'content': '我喜欢提前十五分钟到场'}
+    alternative = dict(INVITE, id='second', quote='周六十点集合。')
+    for prefs in ([], [other], [other, PREF], [dict(PREF, content='我不喜欢提前十分钟到场。')]):
+        assert '暂不下结论' in grounded(text, memories=prefs)['text']
+    assert '暂不下结论' in grounded(text, files=[INVITE, alternative])['text']
+
+
+def test_awards_keep_their_own_page_and_personal_year(client):
+    certificates = '\n'.join(f'【第 {i} 页】\n附件{i}\n荣誉证书\n【图 1 · 证书】\n项目名称：{name}\n'
+                              f'奖项等级：{rank}\n颁发单位：春山组委会'
+                              for i, name, rank in [(1, '青竹计划', '省级二等奖'), (2, '银杏课程', '校级一等奖')])
+    upload(client, '双页获奖证书', certificates, kind='award')
+    q = '按我的年级和证书写两句自我介绍。'
+    with main.db() as c:
+        owner = c.execute('SELECT owner FROM knowledge_files').fetchone()[0]
+        doc, = knowledge.evidence(c, owner, 'life', q, lambda _: True)
+    assert all(part in doc['quote'] for part in ['第 1 页', '第 2 页', '【图 1 · 证书】', '青竹计划', '省级二等奖', '银杏课程', '校级一等奖'])
+    student = {'id':'m', 'content':'我在绵阳城市学院读大二'}
+    answer = '我是大二学生。青竹计划获省级二等奖，银杏课程获校级一等奖。'
+    assert not check.annotated_errors('我是大二学生[记忆:m]。' + answer.split('。')[1] +
+                                      '[资料:' + doc['id'] + ']', [doc], [student], q)
+    bio = grounded('我是数字媒体技术专业学生。青竹计划获得省级二等奖。', q, [doc],
+                   [student, {'id': 'major', 'content': '学的是数字媒体技术'}])
+    assert bio['citations'] == ['major']
+    verified = grounded(answer, q, [doc], [student])
+    assert verified['citations'] == ['m'] and verified['text'] == answer
+    paired = '我的获奖项目有青竹计划（获春山组委会颁发的省级二等奖）和银杏课程（获东林学院颁发的校级一等奖）。'
+    assert grounded(paired, q, [doc], [student])['text'] == paired
+    for bad in [answer.replace('大二','大一'), '青竹计划获校级一等奖，银杏课程获省级二等奖。',
+                '报名要求大二。青竹计划获省级二等奖。', '青竹计划获国家级二等奖。', '大二学生，每队限3人。']:
+        assert '暂不下结论' in grounded(bad, q, [doc], [student])['text']
+    assert '暂不下结论' in grounded(answer, q, [doc], [student, {'id':'x', 'content':'我是大三学生'}])['text']
+
+
+def test_intro_uses_todays_direct_statement_before_old_records_or_award_group():
+    doc = {'kind': 'award', 'id': 'a', 'title': '青竹证书', 'quote': '大二组，青竹计划省级二等奖。'}
+    earlier = {'id': 'm', 'content': '我是大二学生'}
+    query = '我现在读大三，帮我结合证书写一段自我介绍。'
+    answer = '我是大三学生。青竹计划获省级二等奖。'
+    assert grounded(answer, query, [doc], [earlier])['text'] == answer
+    assert not check.annotated_errors(answer + '[资料:a]', [doc], [earlier], query)
+    wrong = answer.replace('大三', '大二')
+    assert '暂不下结论' in grounded(wrong, query, [doc], [earlier])['text']
+    assert '暂不下结论' in grounded(wrong, '参考证书写自我介绍。', [doc], [])['text']
+
+
+def test_two_part_answer_must_not_drop_the_requested_items_or_assign_someone_elses():
+    notice = dict(INVITE, quote=('周六上午九点在青竹楼集合。\n所有人自带速写本和铅笔。\n'
+                                '活动记录员请额外携带绿色签到册。\n后勤同学请带折叠推车。'))
+    role = {'id': 'role', 'content': '我是拾叶社的活动记录员'}
+    first = '通知定于周六上午9:00在青竹楼集合。按你提前10分钟到场的习惯，建议8:50到达。'
+    answer = grounded(first, files=[notice], memories=[PREF, role])
+    assert set(answer['citations']) == {'pref', 'role'}
+    assert all(x in answer['text'] for x in ('速写本', '铅笔', '绿色签到册'))
+    assert '折叠推车' not in answer['text'] and answer['text'].count('。') == 2
+    assert grounded(answer['text'], files=[notice], memories=[PREF, role])['text'] == answer['text']
+    for content in ['室友是活动记录员', '我不是活动记录员', '我以前是活动记录员']:
+        partial = grounded(first, files=[notice], memories=[PREF, dict(role, content=content)])
+        assert '速写本' in partial['text'] and '签到册' not in partial['text'] and 'role' not in partial['citations']
+    time_only = grounded(first, '周六几点到？', files=[notice], memories=[PREF, role])
+    assert time_only['text'] == first and time_only['citations'] == ['pref']

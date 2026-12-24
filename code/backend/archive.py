@@ -10,6 +10,8 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+import memory_retrieval
+
 
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS workspace_started(owner TEXT PRIMARY KEY,created INTEGER NOT NULL);
@@ -49,7 +51,7 @@ PORTRAIT_FACETS = {
 
 
 def portrait_evidence(memories):
-    return [m for m in memories if m['status'] == 'active'][:32]
+    return memory_retrieval.important_first([m for m in memories if m['status'] == 'active'], 32)
 
 
 def portrait_fingerprint(memories):
@@ -312,7 +314,7 @@ def tracker_view(c, who, tracker, stamp, permitted):
 
 
 def change_candidates(memories, permitted):
-    return [m for m in memories if m['status'] in ('active', 'superseded')
+    return [m for m in memories if m['status'] == 'active'
             and m['kind'] in ('goal', 'preference')
             and m['content'] in m['sourceMessage']['text']
             and permitted(m['content'] + '\n' + m['sourceMessage']['text'])][:16]

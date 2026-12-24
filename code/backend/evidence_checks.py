@@ -6,6 +6,8 @@ cannot be supported it returns original excerpts rather than a second guess.
 import re
 import unicodedata
 
+import arrival_time
+import attachment_layout
 import knowledge
 import notice_updates
 
@@ -49,7 +51,7 @@ def _claims(text):
                 yield ('奖项', rank, bool(_SIGN.search(short)))
         # Match dates and clocks as a single fact. A time on a different row
         # never supports this date, even when both are registration events.
-        for clause in knowledge._deadline_clauses(unicodedata.normalize('NFKC', raw)):
+        for clause in knowledge._deadline_clauses(arrival_time.normalize_clocks(raw)):
             stage = knowledge._deadline_stage(clause) or ''
             for d in knowledge.DEADLINE_DATE.finditer(clause):
                 day = (int(d[2]), int(d[3]))
@@ -103,22 +105,120 @@ def reference_lines(query, sources, max_lines=4):
     return lines
 
 
-def annotated_errors(raw, files):
-    """A correct fact in document B cannot support a sentence citing A."""
+def _personal_grade(text, query, memories):
+    """A self-introduction may state a year confirmed by a single, unambiguous personal source."""
+    if not knowledge.RESUME_QUERY.search(query) or re.search('仅限|限于|限制|允许|报名|必须|资格|要求', text):
+        return None, None
+    claims = {claim for claim in _claims(text) if claim[0] == '年级' and not claim[2]}
+    if len(claims) != 1:
+        return None, None
+    claim = claims.pop()
+    expected = _NUM.get(claim[1])
+    explicit = stated_profile(query)[0]
+    if explicit:
+        return (claim, None) if expected == explicit else (None, None)
+    rows = [(m, stated_profile(m['content'])[0]) for m in memories]
+    if not expected or {year for _, year in rows if year} != {expected}:
+        return None, None
+    return claim, next(m for m, year in rows if year == expected)
+
+
+def annotated_errors(raw, files, memories=(), query=''):
+    """Resolve memory and document markers together, retaining file-specific checks."""
     if not files or '[资料:' not in raw:
         return []
     by_id = {s['id']: s['quote'] for s in files}
     failures = set()
     offset = 0
+    advice = arrival_time.derive(query, files, memories)
+    text = re.sub(r'\[(?:记忆|资料|网页|胶囊):[^\]\n]*\]', '', raw)
+    computed = advice and advice.explains(text)
+    # Keep the memory labels intact until the associated clauses have been checked.
     for marker in re.finditer(r'(?:\[资料:[^\]\n]+\][ \t]*)+', raw):
         section = raw[offset:marker.start()]
         offset = marker.end()
-        if '[网页:' in section or '[记忆:' in section:
-            continue  # Joint sourcing is checked against the full cited set.
+        if '[网页:' in section:
+            continue  # Web references are checked against their cited texts in verify().
+        section = re.sub(r'\[(?:记忆|胶囊):[^\]\n]*\]', '', section)
         ids = re.findall(r'\[资料:([^\]\n]+)\]', marker[0])
         section_facts = set(_claims('\n'.join(by_id[i] for i in ids if i in by_id)))
+        if computed and advice.document in ids:
+            section_facts.add(('时刻', advice.target, ''))
+        # A personal year can never authorize an unrelated award, cap or deadline.
+        grade, _ = _personal_grade(section, query, memories)
+        if grade:
+            section_facts.add(grade)
         failures.update(c[0] for c in _claims(section) if not _supported(c, section_facts))
     return sorted(failures)
+
+
+def _link_sources(result, query, files, memories):
+    """Only attach evidence we can match locally. Unrelated uncited facts still fail."""
+    text = result['text']
+    mids = list(result.get('citations', ()))
+    docs = list(result.get('knowledgeSources', ()))
+    grade, origin = _personal_grade(text, query, memories)
+    matched = [origin] if origin else []
+    if knowledge.RESUME_QUERY.search(query):
+        majors = {}
+        for memory in memories:
+            major = re.fullmatch(r'(?:我(?:的)?)?(?:主修|专业(?:是|为)|学的是|所学专业是)([^，。！？,;；\n]{2,32})[。.]?',
+                                 memory['content'].strip())
+            if major:
+                majors[major[1].removesuffix('专业')] = memory
+        if len(majors) == 1:
+            name, source = next(iter(majors.items()))
+            if len(name) >= 2 and name in text:
+                matched.append(source)
+    for m in matched:
+        if m['id'] not in mids:
+            mids.append(m['id'])
+    advice = arrival_time.derive(query, files, memories)
+    suggestion = advice and advice.explains(text)
+    if suggestion:
+        notice = next(s['quote'] for s in files if s['id'] == advice.document)
+        result['text'], roles = arrival_time.complete_supplies(query, text, notice, memories)
+        for mid in (advice.memory, *roles):
+            if mid not in mids:
+                mids.append(mid)
+        if not any(s['id'] == advice.document for s in docs):
+            docs.extend(s for s in files if s['id'] == advice.document)
+    # Do not infer a source from shared wording. Require an exact project/prize pair.
+    if not docs:
+        linked = [file for file in files if file.get('kind') == 'award' and any(
+            name in text and rank in text for name, rank, _ in attachment_layout.certificates(file['quote']))]
+        if len(linked) == 1:
+            docs.extend(linked)
+    if docs:
+        result['knowledgeSources'] = docs
+    if mids:
+        result['citations'] = mids
+    return grade, advice if suggestion else None
+
+
+def _mismatched_award(text, files, cited):
+    """Checking ranks alone would let two projects in one file exchange prizes."""
+    projects = {}
+    for source in files:
+        if source['id'] in cited and source.get('kind') == 'award':
+            for project, rank, _ in attachment_layout.certificates(source['quote']):
+                projects.setdefault(project, set()).add(rank)
+    if not projects:
+        return False
+    labels = re.compile('|'.join(re.escape(name) for name in sorted(projects, key=len, reverse=True)))
+    for sentence in _SPLIT.split(text):
+        names, ranks = labels.findall(sentence), _RANK.findall(sentence)
+        if not names or not ranks:
+            continue
+        # Covers “甲（一等奖）和乙（二等奖）” as well as “甲、乙分别获一等奖、二等奖”.
+        if len(names) == len(ranks):
+            pairs = zip(names, ranks)
+        else:
+            pairs = ((name, rank) for part in re.split('[，,、]', sentence)
+                     for name in labels.findall(part) for rank in _RANK.findall(part))
+        if any(not any(actual.endswith(rank) for actual in projects[name]) for name, rank in pairs):
+            return True
+    return False
 
 
 def _standing(claims, notices, cited):
@@ -158,9 +258,11 @@ def stated_profile(*excerpts):
     personal = [line for excerpt in excerpts for line in re.split('[,。;!?、\n]', _norm(excerpt))
                 if not re.search('如果|假如|假设|要是|原来|以前|去年|明年|并非|不是|还没|曾经', line)]
     years = {m[1] for line in personal if (m := re.fullmatch(
-        r'(?:本人|我|用户)(?:现在|目前|今年)?(?:是|就读于?|在读|读)?大([一二三四五])(?:学生|年级)?', line))}
+        r'(?:本人|我|用户)(?:现在|目前|今年)?(?:的年级是|是|在|就读于?|在读|读)?'
+        r'(?:[^。，,!?]{1,35}(?:大学|学院|学校)(?:在读|读|上|的)?)?大([一二三四五])(?:的?学生|年级)?', line))}
     sizes = {m[1] for line in personal if (m := re.fullmatch(
-        r'(?:我们队|我们|我队|队伍)(?:一共|共有?|有|总共)?([1-9]\d?|100|[一二两三四五六七八九十])个?人(?:组队)?', line))}
+        r'(?:我们(?:的)?(?:队伍|队|小组|团队|组)?|我队|我的队伍|队伍)(?:现在|目前)?'
+        r'(?:一共|共有?|有|总共)?(?:有)?([1-9]\d?|100|[一二两三四五六七八九十])个?人(?:组队)?', line))}
     year = _NUM[next(iter(years))] if len(years) == 1 else None
     teams = {int(n) if n.isdecimal() else _NUM[n] for n in sizes}
     return year, next(iter(teams)) if len(teams) == 1 else None
@@ -183,6 +285,7 @@ def _eligibility(query, cited, memories, files):
 
 def verify(result, query, files, pages=(), memories=()):
     """Use only prompt-authorized sources. Drop unsupported text before persistence."""
+    grade, arrival = _link_sources(result, query, files, memories)
     cited = {s['id'] for s in result.get('knowledgeSources', ())}
     cite_web = {s['url'] for s in result.get('webSources', ())} if result.get('webSourcesCited') else set()
     cited_text = [s['quote'] for s in files if s['id'] in cited]
@@ -191,8 +294,17 @@ def verify(result, query, files, pages=(), memories=()):
     text = result['text']
     claims = set(_claims(text))
     facts = set(_claims('\n'.join(cited_text)))
+    if knowledge.RESUME_QUERY.search(query):
+        # A certificate may describe an award category, not the student's current year.
+        facts = {c for c in facts if c[0] != '年级'}
+        if grade:
+            facts.add(grade)
+    if arrival:
+        facts.add(('时刻', arrival.target, ''))
     unsupported = {c[0] for c in claims if not _supported(c, facts)}
     unsupported.update(result.pop('_claim_errors', ()))
+    if _mismatched_award(text, files, cited):
+        unsupported.add('奖项归属')
     notices = [s for s in files if s['kind'] == 'notice']
     unsupported.update(_standing(claims, notices, cited))
     if _ELIGIBLE.search(text):

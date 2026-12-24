@@ -3,6 +3,7 @@ import { Button, Checkbox, Input, InputNumber, Modal, Select } from "antd";
 import { ArrowRightOutlined, CheckOutlined, ClockCircleOutlined, CompassOutlined, LoadingOutlined } from "@ant-design/icons";
 import { planningRequest, streamAssistant } from "./api";
 import type { Library } from "./store";
+import type { ChatPlan, PlanCalendar, PlanSlot } from "./api";
 import { scenario, verdict } from "./contestScenario";
 import type { Card, Preference, Sample } from "./contestScenario";
 import "./contest.css";
@@ -16,10 +17,12 @@ type Result = {
   sources: {id: string; title: string; version: number; kind: "notice" | "award"; quote: string}[];
   web: {url: string; title: string; label: string; content: string}[];
   webNote: string; cards: Card[]; input: Sample; preferences: Preference;
-  calendar: {duration: number; note: string; slots: {start: string; end: string}[]} | null;
+  calendar: PlanCalendar | null; suggested: Sample;
 };
 type Props = {library: Library; initial: string; configured: boolean; online: boolean;
-  onClose: () => void; onFile: (id: string) => void; onAgenda: () => void};
+  resume?: ChatPlan; confirm?: boolean;
+  onClose: () => void; onFile: (id: string) => void;
+  onAgenda: (slot: PlanSlot | undefined, title: string, version: string) => void};
 const prompt = "根据通知和证书核对我能报哪些比赛，找一小时准备。";
 const grades = ["大一", "大二", "大三", "大四", "大五"].map((label, i) => ({ label, value: i + 1 }));
 
@@ -67,17 +70,22 @@ function Review({result, onFile, onAgenda, sample, change}: Pick<Props, "onFile"
       <h4>{card.title} <span>{verdict[card.state]}</span></h4>
       {card.explanation && <p className="contest-explain">{card.explanation}</p>}
       {card.due && <p>报名截止 {card.due}</p>}
-      <ul className="contest-checks">{card.checks.map(({state, label}, i) =>
-        <li key={i} data-state={state}>{state === "ok" && <CheckOutlined />} {label}</li>)}</ul>
+      <ul className="contest-checks">{card.checks.map(({state, label, field}, i) =>
+        <li key={i} data-state={state}>{state === "ok" && <CheckOutlined />} {field && result.suggested[field]
+          ? field === "year" ? "年级待确认" : "人数待确认" : label}</li>)}</ul>
     </article>)}
     {!cards.length && !web.length && !sources.length && !calendar && !result.webNote &&
       <p>这次没找到对应资料。请核对比赛名称或先上传通知。</p>}
     {calendar && <section>
       <h4><span><ClockCircleOutlined /> 空档{calendar.duration > 0 && calendar.duration <= 840 ? ` · ${calendar.duration} 分钟` : ""}</span>
-        <button type="button" aria-label="查看日程" onClick={onAgenda}>查看日程 <ArrowRightOutlined /></button></h4>
+        {calendar.slots.length <= 1 && !slotsInvalid && <button type="button" aria-label="查看日程"
+          onClick={() => onAgenda(calendar.slots[0], calendar.title, result.version)}>
+          查看日程 <ArrowRightOutlined /></button>}</h4>
       {slotsInvalid ? <p>条件已变，请重新核对空档。</p> : calendar.note ? <p>{calendar.note}</p> :
         <><ul className="contest-slots">{calendar.slots.map(s =>
-          <li key={s.start}>{s.start.slice(5).replace("T", " ")}–{s.end.slice(11)}</li>)}</ul>
+          <li key={s.start}><button type="button" onClick={() => onAgenda(s, calendar.title, result.version)}>
+            {s.start.slice(5).replace("T", " ")}–{s.end.slice(11)}
+            {calendar.slots.length > 1 && <ArrowRightOutlined />}</button></li>)}</ul>
           <small>北京时间 · 仅预览，未保存</small></>}
     </section>}
     {result.webNote && <p>{result.webNote}</p>}
@@ -101,23 +109,40 @@ function Review({result, onFile, onAgenda, sample, change}: Pick<Props, "onFile"
 export default function ContestAssistant(props: Props) {
   const { library, initial, configured, onClose } = props;
   const [text, setText] = useState(initial.trim() || prompt);
-  const [year, setYear] = useState<number>();
-  const [team, setTeam] = useState<number | null>(null);
+  const prior = props.resume;
+  const [year, setYear] = useState<number | undefined>(prior?.input.year ?? prior?.suggested.year ?? undefined);
+  const [team, setTeam] = useState<number | null>(prior?.input.team ?? prior?.suggested.team ?? null);
+  const [revision, setRevision] = useState(prior?.version);
+  const [pending, setPending] = useState(Boolean(prior?.suggested.year || prior?.suggested.team));
   const [preferences, setPreferences] = useState<Preference>({});
   const [online, setOnline] = useState(configured && props.online);
-  const [model, setModel] = useState(configured);
+  const [model, setModel] = useState(configured && !prior);
   const [busy, setBusy] = useState(false);
   const [steps, setSteps] = useState<Step[]>([]);
   const [error, setError] = useState("");
   const [result, setResult] = useState<Result>();
   const [checking, setChecking] = useState(false);
-  const inferred = useRef({year: false, team: false});
+  const inferred = useRef({year: Boolean(year), team: Boolean(team)});
   const current = useRef<AbortController | null>(null);
   const area = useRef<HTMLDivElement>(null);
 
-  useEffect(() => () => current.current?.abort(), []);
   useEffect(() => {
-    if (!result) return;
+    // A click on “按此核对” is a one-time confirmation. Editing opens the same form idle.
+    const run = props.confirm && prior ? requestAnimationFrame(() => void start()) : undefined;
+    return () => {
+      if (run !== undefined) cancelAnimationFrame(run);
+      current.current?.abort();
+    };
+  }, []);
+  function discardInputs() {
+    if (inferred.current.year) setYear(undefined);
+    if (inferred.current.team) setTeam(null);
+    inferred.current = {year: false, team: false};
+    setRevision(undefined);
+    setPending(false);
+  }
+  useEffect(() => {
+    if (!revision || busy) return;
     let stale = false;
     let running = false;
     const check = async () => {
@@ -126,10 +151,11 @@ export default function ContestAssistant(props: Props) {
       running = true;
       try {
         const {version} = await planningRequest<{version: string}>(library.id, "assistant/version");
-        if (version !== result.version) throw Error();
+        if (version !== revision) throw Error();
         if (!stale) setChecking(false);
       } catch {
         if (!stale) {
+          discardInputs();
           setError("资料可能已变化，请重新核对。");
           setResult(undefined);
           setSteps([]);
@@ -147,7 +173,7 @@ export default function ContestAssistant(props: Props) {
       document.removeEventListener("visibilitychange", check);
       window.clearInterval(poll);
     };
-  }, [library.id, result]);
+  }, [library.id, revision, busy]);
 
   function clear() {
     current.current?.abort();
@@ -166,7 +192,7 @@ export default function ContestAssistant(props: Props) {
     setBusy(true);
     try {
       const output = await streamAssistant<Result, Step>(library,
-        {question: text.trim(), online, model, year, team}, controller.signal, event => {
+        {question: text.trim(), online, model, year, team, revision}, controller.signal, event => {
           if (!controller.signal.aborted) setSteps(previous => {
             const last = previous[previous.length - 1];
             return last?.tool === event.tool && last.state === "running"
@@ -174,8 +200,12 @@ export default function ContestAssistant(props: Props) {
           });
         });
       if (!controller.signal.aborted) {
-        if (!year && output.input.year) { inferred.current.year = true; setYear(output.input.year); }
-        if (!team && output.input.team) { inferred.current.team = true; setTeam(output.input.team); }
+        const nextYear = output.input.year ?? output.suggested.year;
+        const nextTeam = output.input.team ?? output.suggested.team;
+        if (!year && nextYear) { inferred.current.year = true; setYear(nextYear); }
+        if (!team && nextTeam) { inferred.current.team = true; setTeam(nextTeam); }
+        setPending(Boolean(output.suggested.year || output.suggested.team));
+        setRevision(output.version);
         setPreferences(output.preferences);
         setResult(output);
         requestAnimationFrame(() => area.current?.scrollIntoView({block: "nearest"}));
@@ -183,6 +213,7 @@ export default function ContestAssistant(props: Props) {
     } catch (e) {
       if (!controller.signal.aborted) {
         setSteps([]);
+        if (revision) discardInputs();
         setError(e instanceof Error ? e.message : "暂时无法核对，请重试。");
       }
     } finally { if (!controller.signal.aborted) setBusy(false); }
@@ -194,11 +225,7 @@ export default function ContestAssistant(props: Props) {
       <Input.TextArea aria-label="竞赛问题" placeholder={prompt} value={text} disabled={busy}
         autoSize={{ minRows: 2, maxRows: 4 }} onChange={e => {
           clear();
-          if (inferred.current.year) setYear(undefined);
-          else if (result) setYear(result.input.year ?? undefined);
-          if (inferred.current.team) setTeam(null);
-          else if (result) setTeam(result.input.team ?? null);
-          inferred.current = {year: false, team: false};
+          discardInputs();
           setText(e.target.value);
         }} />
       <div className="contest-fields">
@@ -207,8 +234,9 @@ export default function ContestAssistant(props: Props) {
         <InputNumber aria-label="队伍人数" inputMode="numeric" disabled={busy} value={team}
           min={1} max={100} precision={0} placeholder="队伍人数" onChange={v => { if (!result?.cards.length) { clear(); inferred.current.team = false; } setTeam(v); }} />
         <Button type={busy ? "default" : "primary"} disabled={!busy && (!text.trim() || text.length > 500)}
-          onClick={busy ? clear : start}>{busy ? "停止" : result ? "重新核对" : "开始核对"}</Button>
+          onClick={busy ? clear : start}>{busy ? "停止" : pending ? "确认并核对" : result ? "重新核对" : "开始核对"}</Button>
       </div>
+      {pending && !busy && <small role="status">已带入上次提到的条件，可修改，仅用于本次核对。</small>}
       {configured && <div className="contest-mode">
         <Checkbox disabled={busy} checked={model} onChange={e => { clear(); setModel(e.target.checked); }}>AI 选工具</Checkbox>
         <Checkbox disabled={busy} checked={online} onChange={e => { clear(); setOnline(e.target.checked); }}>查官网</Checkbox>
@@ -220,10 +248,12 @@ export default function ContestAssistant(props: Props) {
     <div ref={area}>
       <Steps steps={steps} busy={busy} />
       {result && !checking && <Review result={result} onFile={props.onFile} onAgenda={props.onAgenda}
-        sample={{...preferences, year, team}} change={s => {
+        sample={{...preferences, ...(pending ? result.input : {year, team})}} change={s => {
           setPreferences({venue: s.venue, timing: s.timing});
-          setYear(s.year ?? undefined);
-          setTeam(s.team ?? null);
+          if (!pending) {
+            setYear(s.year ?? undefined);
+            setTeam(s.team ?? null);
+          }
         }} />}
     </div>
   </Modal>;

@@ -13,6 +13,7 @@ const PageWatch = lazy(() => import("./PageWatch"));
 export type TodayView = "today" | "agenda" | "watch";
 type Daily = ReturnType<typeof useDaily>;
 type Props = {
+  selectedSlot?: import("./Agenda").SelectedSlot; onSlotHandled: () => void;
   library: Library; libraries: Library[]; daily: Daily; view: TodayView;
   onView: (library: string, view: TodayView) => void; onSource: (item: BriefItem) => void;
   onDone: (id: string) => Promise<void>; onMemory: (id: string) => void;
@@ -183,7 +184,9 @@ export default function Today(props: Props) {
     {view === "watch" && daily.ready ? <Suspense fallback={<p role="status">正在打开网页关注…</p>}>
       <PageWatch library={library.id} watches={brief?.watches} onChanged={() => { daily.retry(); props.onChanged(); }} />
     </Suspense> : view === "agenda" && daily.ready ? <Suspense fallback={<p role="status">正在打开日程…</p>}>
-      <Agenda key={library.id} library={library.id} draft={draft} onDraftHandled={() => setDraft(undefined)} onChange={props.onChanged} />
+      <Agenda key={library.id} library={library.id}
+        draft={props.selectedSlot ? { ...props.selectedSlot, slot: props.selectedSlot } : draft}
+        onDraftHandled={() => { setDraft(undefined); props.onSlotHandled(); }} onChange={props.onChanged} />
     </Suspense> : daily.error ? <div className="knowledge-load-error" role="alert">
       <p>{daily.error}</p><Button onClick={daily.retry}>重试</Button></div> :
       !brief ? <p role="status" className="knowledge-empty">正在整理今天的安排…</p> :

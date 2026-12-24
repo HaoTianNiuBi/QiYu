@@ -7,7 +7,7 @@ import agenda
 import contest_assistant as assistant
 import knowledge_web
 import main
-from test_memory import client
+from test_memory import action, client, rows, send
 from test_knowledge_workspace import upload
 from test_agenda import put
 
@@ -275,3 +275,123 @@ def test_unchanged_rule_in_correction_needs_original(client):
     card, = ask(client, year=2, team=3)['cards']
     assert card['due'] == '2027-01-19 16:00' and card['state'] == 'ok'
     assert ask(client, year=2, team=4)['cards'][0]['state'] == 'no'
+
+
+CHAT_TIME = '帮我看一下我的日程，明天下午哪段时间有连续90分钟的空档？不要和已有安排冲突。'
+TOGETHER = '我们能不能报星帆杯？顺便查一下，明天下午有哪连续90分钟能开会，别跟课冲突。'
+
+
+def courses(client):
+    for title, at in [('设计课', '13:00'), ('讨论课', '16:00')]:
+        put(client, {'title': title, 'start': '2027-01-11T' + at, 'duration': 90})
+
+
+def student(client):
+    for statement in ['我在绵阳城市学院读大二。', '我是星帆杯的队长。我们队一共三个人。', '我喜欢看电影。']:
+        reply, _ = send(client, statement)
+        reply.raise_for_status()
+        assert reply.json()['created']
+
+
+def test_plain_chat_calendar_stays_private_and_read_only(client, monkeypatch):
+    courses(client)
+    student(client)
+    setup(client)
+    def no_network(*args, **kwargs):
+        pytest.fail('plain schedule is local')
+    monkeypatch.setattr(main, 'generate_reply', no_network)
+    monkeypatch.setattr(main, 'judge_memories', no_network)
+    monkeypatch.setattr(main.deepseek, 'generate', no_network)
+    monkeypatch.setattr(main.web_search, 'search', no_network)
+    for online in (False, True):
+        reply, request = send(client, CHAT_TIME, webSearch=online, conversation='day')
+        result = reply.json()
+        assert '14:30–16:00' in result['text'] and result['provider'] == 'local-planning'
+        assert not result['citations'] and not result.get('knowledgeSources')
+        assert '设计课' not in str(result) and not result['created']
+        assert client.post('/api/turn', json=request).json() == result
+        with main.db() as c:
+            inputs = json.loads(c.execute('SELECT result FROM turns WHERE id=?', (request['id'],)).fetchone()[0])['input_sources']
+            assert not any(inputs.values())
+    other = send(client, CHAT_TIME, 'study')[0].json()
+    assert '14:30–16:00' not in other['text']
+    assert '选择' in send(client, CHAT_TIME, None)[0].json()['text']
+    assert len(client.get('/api/planning/life/agenda?week=2027-01-11').json()) == 2
+    monkeypatch.setattr(main, 'judge_memories', lambda _: [])
+    def reply_after(text, mode, memories, history):
+        assert '14:30' not in str(history)
+        return {'text': '聊聊吧', 'provider': 'test', 'behavior': mode, 'citations': []}
+    monkeypatch.setattr(main, 'generate_reply', reply_after)
+    assert send(client, '我想聊会儿天。', conversation='day')[0].status_code == 200
+
+
+def test_assistant_suggests_only_then_checks_and_saves_once(client):
+    courses(client)
+    setup(client)
+    student(client)  # Existing notices must not be sent while simply stating a personal fact.
+    upload(client, TITLE + '更正公告', '报名截止时间由2027年1月14日17:00调整为2027年1月16日18:00。')
+    original, request = send(client, TOGETHER)
+    text, plan = original.json()['text'], original.json()['planning']
+    assert '2027-01-16 18:00' in text and '14:30–16:00' in text
+    assert '大二' in text and '3 人' in text and '已核条件相符' not in text
+    assert len(original.json()['citations']) == 2 and len(original.json()['knowledgeSources']) == 3
+    panel = ask(client, TOGETHER)
+    assert panel['input'] == {'year': None, 'team': None} and panel['cards'][0]['state'] == 'unknown'
+    assert plan['suggested'] == panel['suggested'] == {'year': 2, 'team': 3}
+    assert plan['version'] == panel['version'] and plan['calendar']['title'] == '星帆杯 · 开会'
+    assert plan['calendar'] == panel['calendar']
+    assert ask(client, TOGETHER, revision=plan['version'], **plan['suggested'])['cards'][0]['state'] == 'ok'
+    assert ask(client, TOGETHER, year=2, team=4)['cards'][0]['state'] == 'no'
+    assert ask(client, TOGETHER)['suggested'] == plan['suggested']
+    appointment = {'title': plan['calendar']['title'], 'duration': 90, 'start': plan['calendar']['slots'][0]['start'],
+                   'assistantVersion': plan['version']}
+    assert client.put('/api/planning/study/agenda', json=appointment).status_code == 409
+    assert put(client, appointment)['end'] == '2027-01-11T16:00'
+    assert client.put('/api/planning/life/agenda', json=appointment).status_code == 409
+    assert client.post('/api/turn', json=request).status_code == 409
+    assert '没有足够' in send(client, CHAT_TIME)[0].json()['text']
+
+
+def test_old_confirmation_and_open_slot_invalid_after_withdrawal(client):
+    student(client)
+    setup(client)
+    original = ask(client, TOGETHER)
+    action(client, next(m for m in rows(client) if '大二' in m['content']), 'reject')
+    stale = client.post(BASE, json={'question': TOGETHER, 'revision': original['version'], **original['suggested']})
+    assert stale.status_code == 409 and '变化' in stale.json()['detail']
+    assert ask(client, TOGETHER)['suggested'] == {'team': 3}
+    slot = original['calendar']['slots'][0]
+    assert client.put('/api/planning/life/agenda', json={'title': '开会', 'duration': 90,
+        'start': slot['start'], 'assistantVersion': original['version']}).status_code == 409
+
+
+def test_conflicting_year_and_team_from_another_contest_not_assumed(client):
+    student(client)
+    send(client, '我是大三学生。')
+    setup(client)
+    assert ask(client, TOGETHER)['suggested'] == {'team': 3}
+    assert ask(client, '无关杯竞赛能报吗？')['suggested'] == {}
+    assert ask(client, '我大二，我们队2个人，' + TOGETHER)['suggested'] == {}
+    assert ask(client, '如果我是大二，' + TOGETHER)['suggested'] == {}
+    assert ask(client, '不要参考我的个人资料，' + TOGETHER)['suggested'] == {}
+
+
+@pytest.mark.parametrize('q', ['提醒我明天下午找90分钟的空档。', '怎么用日程找空档？', '我最近好像没什么空闲。', '空闲时间有什么适合看的书？',
+                               '不要查看我的日程，明天有哪些空档？', '请不要参考个人资料，' + CHAT_TIME])
+def test_does_not_hijack_other_conversations(q):
+    assert not assistant.chat_intent(q)
+
+
+@pytest.mark.parametrize('question', ['明天下午有空吗', '明天下午有哪连续90分钟能开会', '帮我找明天下午开会的空档'])
+def test_short_calendar_phrasings_are_not_generic_chat(client, question):
+    courses(client)
+    result = send(client, question)[0].json()
+    assert 'planning' in result and '14:30' in result['text']
+    assert '设计课' not in result['text'] and result['citations'] == []
+
+
+def test_chat_explains_which_eligibility_limit_was_missed(client):
+    upload(client, TITLE, '报名对象仅限大二学生，每队最多3人。报名截止2027年1月14日。')
+    result = send(client, '我读大二，我们队一共四个人，我们能不能报星帆杯？')[0].json()
+    assert '4 人组队不符' in result['text'] and '最多3人' in result['text']
+    assert '大二年级不符' not in result['text'] and result['knowledgeSources']

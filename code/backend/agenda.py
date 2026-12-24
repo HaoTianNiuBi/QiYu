@@ -33,6 +33,7 @@ class Input(BaseModel):
     availableFrom: str = Field(default='08:00', max_length=5)
     availableUntil: str = Field(default='22:00', max_length=5)
     source: agenda_drafts.Source | None = None
+    assistantVersion: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
 
 
 class Completion(BaseModel):
@@ -177,7 +178,7 @@ def save(c, who, bid, body, now):
                            (who, bid, identifier)).fetchone())
 
 
-def register(app, planning_scope, data_control, allowed):
+def register(app, planning_scope, data_control, allowed, assistant_state):
     path = '/api/planning/{bid}/agenda'
 
     @app.get(path)
@@ -207,6 +208,9 @@ def register(app, planning_scope, data_control, allowed):
             data_control.require_workspace(c, who)
             now = _now()
             agenda_drafts.recheck(c, who, bid, body.source, now, allowed)
+            if body.assistantVersion:
+                if assistant_state(c, who, bid)[0] != body.assistantVersion or _parse(body.start) < now:
+                    raise HTTPException(409, '空档或依据已变化，请重新查找。')
             item = save(c, who, bid, body, now)
             data_control.advance(c, who)
             return item

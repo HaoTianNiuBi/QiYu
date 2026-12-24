@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field, field_validator
 import deepseek_provider as deepseek
 import archive
 import agenda
+import arrival_time
 import page_watch
 import knowledge_compare
 import knowledge_search
@@ -36,6 +37,7 @@ import knowledge_impact
 import evidence_checks
 import knowledge_web
 import memory_retrieval
+import memory_policy
 import opportunities
 import contest_assistant
 import semantic_retrieval
@@ -81,7 +83,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title='Qiyu local memory demo', version='1.0.0', lifespan=lifespan)
+app = FastAPI(title='Qiyu local memory demo', version='1.0.1', lifespan=lifespan)
 
 
 def uid(): return str(uuid.uuid4())
@@ -189,38 +191,51 @@ def library(c, who, bid):
         raise HTTPException(404, '记忆库不存在或不属于当前空间')
 
 
-def visible(c, who, bid):
-    rows = c.execute('''SELECT m.*, COALESCE(f.allowed,0) AS followup_allowed FROM memories m
+def visible(c, who, bid, *, profile_only=False):
+    # The assistant rechecks eligibility on each read. Join once instead of
+    # looking up the source, conversation and permissions for every memory.
+    rows = c.execute('''SELECT m.*, COALESCE(f.allowed,0) AS followup_allowed,
+        s.cid AS source_cid, s.sid AS source_sid, s.text AS original, s.created AS source_time
+        FROM memories m JOIN messages s ON s.owner=m.owner AND s.bid=m.bid AND s.id=m.source
         LEFT JOIN followups f ON f.owner=m.owner AND f.memory=m.id
-        WHERE m.owner=? AND m.bid=? ORDER BY m.created DESC,m.rowid DESC''', (who, bid)).fetchall()
+        LEFT JOIN deleted_conversations d ON d.owner=s.owner AND d.cid=s.cid
+        WHERE m.owner=? AND m.bid=? AND d.cid IS NULL AND
+            (?=0 OR (m.kind='fact' AND m.status='active' AND (m.content LIKE '%大%' OR m.content LIKE '%人%')))
+        ORDER BY m.created DESC,m.rowid DESC''', (who, bid, profile_only))
     result = []
+    access, stamp = permissions(c, who), now()
     for row in rows:
         m = dict(row)
-        source = c.execute('SELECT * FROM messages WHERE owner=? AND id=? AND bid=?', (who, m['source'], bid)).fetchone()
-        if not source: continue
-        m['sourceMessage'] = dict(source)
-        if c.execute('SELECT 1 FROM deleted_conversations WHERE owner=? AND cid=?', (who, source['cid'])).fetchone():
-            continue
-        if m['status'] == 'active' and m['expires'] < now(): m['status'] = 'expired'
-        if m['status'] == 'active' and not allowed(c, who, source['text'] + m['content']): m['status'] = 'paused'
+        m['sourceMessage'] = {'owner': who, 'id': m['source'], 'bid': bid,
+                              'cid': m.pop('source_cid'), 'sid': m.pop('source_sid'),
+                              'text': m.pop('original'), 'created': m.pop('source_time')}
+        if m['status'] == 'active' and memory_policy.forget_target(m['content']) is not None:
+            m['status'] = 'superseded'  # Legacy commands must never become preferences.
+        if m['status'] == 'active' and m['expires'] < stamp:
+            m['status'] = 'expired'
+        if m['status'] == 'active' and any(not access.get(k, False)
+                                           for k in categories(m['sourceMessage']['text'] + m['content'])):
+            m['status'] = 'paused'
         m['confidence'] = '用户明确表达' if m['version'] == 1 else '用户已纠正'
         result.append(m)
     return result
 
 
 def extract(text):
-    if re.search(r'假设|假如|如果|比如|例如|他说|她说|你说|引用|扮演|小说|故事|[“”「」"]', text): return []
+    if re.search(r'假设|假如|如果|比如|例如|他说|她说|你说|引用|扮演|小说(?:里|中|情节|主角|人物|设定)|故事(?:里|中|情节|主角|人物|设定)|(?:编|虚构)(?:一篇|一个)?(?:小说|故事)|[“”「」"]', text): return []
     result = []
     for part in re.split(r'[。！？\n；;]', text):
         part = part.strip()
-        if not 4 <= len(part) <= 220: continue
+        if not 4 <= len(part) <= 220 or memory_policy.temporary(part): continue
         if re.match(r'^(我(的目标是|计划|打算|想在|准备|决定)|今年我要)', part):
             kind, slot = 'goal', 'goal:' + part[:10]
         elif re.match(r'^(我(喜欢|不喜欢|希望|习惯|偏好|更喜欢|讨厌)|请(先|不要|别)|以后(请|别|不要)|记住[，,:：]?我)', part) \
                 or knowledge_impact.explicit_preference(part):
             kind, slot = 'preference', ('communication' if re.search('回复|回答|建议|分析|共情|安慰|倾听', part) else 'preference:' + part[:12])
+        elif memory_policy.routine(part):
+            kind, slot = 'preference', 'preference:' + part[:12]
         elif (re.match(r'^(我(是|目前是|现在是|今年读|就读于|在读)|本人是)', part)
-              or knowledge.SCHOOL_AFFILIATION.search(part)) and not re.search(r'[?？]|[吗呢]$', part):
+              or knowledge.SCHOOL_AFFILIATION.search(part) or any(evidence_checks.stated_profile(part))) and not re.search(r'[?？]|[吗呢]$', part):
             kind, slot = 'fact', 'fact:' + part[:12]
         else: continue
         result.append((part, kind, slot))
@@ -229,9 +244,10 @@ def extract(text):
 
 def choose_memories(text):
     # Preserve the complete source clause, including negation and qualifications.
-    if re.search(r'不要记|别记|不想.*记|不要保存|不保存|不记录|不要记录', text):
+    if memory_policy.omit_personal(text) or memory_policy.recall_only(text) or memory_policy.forget_target(text) is not None or re.search(
+            r'不要记|别记|不想.*记|不要保存|不保存|不记录|不要记录', text):
         return [], 'none', False
-    if re.search(r'假设|假如|如果|比如|例如|他说|她说|你说|引用|扮演|小说|故事|[“”「」"]', text):
+    if re.search(r'假设|假如|如果|比如|例如|他说|她说|你说|引用|扮演|小说(?:里|中|情节|主角|人物|设定)|故事(?:里|中|情节|主角|人物|设定)|(?:编|虚构)(?:一篇|一个)?(?:小说|故事)|[“”「」"]', text):
         return [], 'none', False
     # A source span may contain commas, e.g. a list of languages or awards.
     boundary = r'[。！？!?；;，,\n]'
@@ -246,13 +262,25 @@ def choose_memories(text):
         quote, kind = item.get('quote'), item.get('kind')
         if not isinstance(quote, str) or kind not in ('fact', 'preference', 'goal'): continue
         quote = quote.strip('。！？\n；; ')
-        if not 4 <= len(quote) <= 220 or re.search(r'[?？]|[吗呢]$', quote): continue
+        if not 4 <= len(quote) <= 220 or memory_policy.temporary(quote) or re.search(r'[?？]|[吗呢]$', quote): continue
         if re.match(r'^(你|他|她|(?:我(?:该|要|需要|可以|应该)?)?(?:怎么|如何|为什么|能不能|要不要))', quote): continue
         # Bound both ends so a positive fragment cannot be cut out of a negation.
         span = rf'(?:^|{boundary})\s*{re.escape(quote)}\s*(?=$|[。！!；;，,\n])'
         if not re.search(span, text): continue
         accepted.append((quote, kind, kind + ':' + quote[:12]))
-    if accepted: return list(dict.fromkeys(accepted)), 'ai', False
+    # Keep independent, explicit clauses even if the model only selected the first.
+    if accepted:
+        for part in re.split(boundary, text):
+            part = part.strip()
+            if not 3 <= len(part) <= 120 or any(part in quote or quote in part for quote, _, _ in accepted):
+                continue
+            if not re.search(rf'(?:^|{boundary})\s*{re.escape(part)}\s*(?=$|[。！!；;，,\n])', text):
+                continue
+            if any(evidence_checks.stated_profile(part)):
+                accepted.append((part, 'fact', 'fact:' + part[:12]))
+            elif memory_policy.routine(part):
+                accepted.append((part, 'preference', 'preference:' + part[:12]))
+        return list(dict.fromkeys(accepted))[:deepseek.MAX_MEMORY_CANDIDATES], 'ai', False
     fallback = [] if re.search(r'[?？]|[吗呢][。！!]*$', text) else extract(text)
     return fallback, 'rules' if fallback else 'none', failed
 
@@ -516,6 +544,10 @@ def knowledge_snapshot(c, who, body, records, *, personal, official_query):
         school = {}
     if (body.webSearch and not personal and not knowledge_web.declines_web(body.text)) or knowledge.asks_own_school(body.text):
         return [], school, {}
+    # A direct profile update is not a request to share documents that
+    # happen to mention the same grade, role, or team name.
+    if not body.webSearch and not personal and memory_policy.self_report(body.text):
+        return [], {}, {}
     access = permissions(c, who)
     files = knowledge.evidence(c, who, body.library, body.text,
                                lambda text: all(access.get(key, False) for key in categories(text)),
@@ -537,18 +569,37 @@ def snapshot(c, who, body):
     context = c.execute('SELECT * FROM contexts WHERE owner=? AND id=?', (who, body.segment)).fetchone()
     if context and (context['bid'] != body.library or context['cid'] != body.conversation):
         raise HTTPException(409, '上下文段归属不一致')
-    records = visible(c, who, body.library) if body.library else []
+    forget = memory_policy.forget_target(body.text)
+    isolated = forget is None and memory_policy.omit_personal(body.text)
+    tool_request = bool(not isolated and forget is None and contest_assistant.chat_intent(body.text)
+                        and allowed(c, who, body.text))
+    records = visible(c, who, body.library) if body.library and not isolated else []
     live = {m['id']: m for m in records if m['status'] == 'active'}
+    last = None
+    if forget == '@last':
+        last = c.execute('SELECT id FROM messages WHERE owner=? AND cid=? AND sid=? AND bid=? ORDER BY rowid DESC LIMIT 1',
+                         (who, body.conversation, body.segment, body.library)).fetchone()
+    retiring = memory_policy.withdrawn(body.text, live.values(), last['id'] if last else None) if (
+        forget is not None or (not body.webSearch and allowed(c, who, body.text))) else []
+    for row in retiring:
+        del live[row['id']]
     school_question = knowledge.asks_own_school(body.text)
-    personal = bool(body.library and allowed(c, who, body.text) and knowledge.personal_question(body.text))
+    personal = bool(not isolated and body.library and allowed(c, who, body.text) and knowledge.personal_question(body.text))
     official_query = (knowledge_web.personal_campus_query(body.text, body.webSearch) if personal
                       else body.text if knowledge_web.wants_school_lookup(body.text) else '')
-    knowledge_files, school, preferences = knowledge_snapshot(
+    if isolated:
+        official_query = ''
+    knowledge_files, school, preferences = ([], {}, {}) if isolated or tool_request or forget is not None else knowledge_snapshot(
         c, who, body, list(live.values()), personal=personal, official_query=official_query)
     knowledge_deadline = bool(body.library and official_query
                               and knowledge.DEADLINE_QUERY.search(body.text))
     active_memories = list(live.values())
-    if school_question:
+    if tool_request:
+        # Only current, explicit profile facts can be linked to the confirmation question.
+        memories = [m for m in active_memories if m['kind'] == 'fact' and any(evidence_checks.stated_profile(m['content']))]
+    elif forget is not None:
+        memories = []
+    elif school_question:
         memories = [row for row in active_memories if knowledge.SCHOOL_AFFILIATION.search(row['content'])][:3]
     else:
         preferred = {item[1] for item in preferences.values()}
@@ -557,27 +608,41 @@ def snapshot(c, who, body):
         memories = [row for row in active_memories if row['id'] in preferred] + memories
     versions = allowed_capsule_versions(c, who, body.library)
     capsules = planning.capsule_evidence(planning.current_capsules(c, who, body.library),
-                                        lambda text: allowed(c, who, text), body.text) if body.library and not body.webSearch else []
+                                        lambda text: allowed(c, who, text), body.text) if body.library and not body.webSearch and not tool_request and not isolated and forget is None else []
     history, history_messages, history_replies = [], [], []
     prior = c.execute('''SELECT m.*,t.result FROM messages m JOIN turns t ON t.owner=m.owner AND t.id=m.id
         WHERE m.owner=? AND m.cid=? AND m.sid=? AND m.bid IS ?
         AND json_extract(t.result, '$.extraction') IS NOT 'search_only'
         ORDER BY m.created DESC,m.rowid DESC LIMIT 12''',
         (who, body.conversation, body.segment, body.library)).fetchall()
+    # A stop request is a boundary even if older messages restated that fact without a citation.
+    prior = [] if isolated or tool_request or forget is not None else list(prior)
+    for index, row in enumerate(prior):
+        if memory_policy.forget_target(row['text']) is not None:
+            prior = prior[:index]
+            break
+    unavailable = [m['content'] for m in records if m['id'] not in live]
     for row in reversed(prior):
+        if memory_policy.declines_context(row['text']):
+            continue
         source_records = [m for m in records if m['source'] == row['id']]
         # Corrected/denied facts must not re-enter through their original chat text.
         if (data_control.blocked(c, who, row['id']) or not allowed(c, who, row['text'])
-                or any(m['status'] != 'active' or m['version'] > 1 for m in source_records)):
+                or any(m['id'] not in live or m['version'] > 1 for m in source_records)
+                or any(quote in row['text'] for quote in unavailable)):
             continue
         result = json.loads(row['result'])
+        if result.get('provider') == 'local-planning':
+            continue  # Do not send the calendar or old availability to a subsequent model call.
         history.append({'role': 'user', 'content': row['text']})
         history_messages.append(row['id'])
-        if (not result.get('redacted') and evidence_valid(result, live) and capsule_evidence_valid(result, versions)
+        if (not result.get('redacted') and context_still_valid(result, live)
+                and evidence_valid(result, live) and capsule_evidence_valid(result, versions)
                 and knowledge_evidence_valid(c, who, body.library, result)):
             history.append({'role': 'assistant', 'content': result['text']})
             history_replies.append(row['id'])
-    return {'memories': memories, 'history': history, 'knowledge_files': knowledge_files,
+    return {'isolated': isolated, 'recall': memory_policy.recall_only(body.text), 'planning': tool_request, 'forget': forget is not None, 'retiring': [(m['id'], m['version']) for m in retiring],
+            'memories': memories, 'history': history, 'knowledge_files': knowledge_files,
             'school': school, 'knowledge_preferences': preferences,
             'knowledge_deadline': knowledge_deadline, 'school_question': school_question,
             'personal': personal, 'official_query': official_query,
@@ -588,6 +653,13 @@ def snapshot(c, who, body):
                 (who, body.conversation, body.segment)).fetchone())}
 
 
+def context_still_valid(result, live):
+    # Models can paraphrase uncited memories. Do not reuse the old answer if an input is gone.
+    inputs = result.get('input_sources', {})
+    return all(mid in live and live[mid]['version'] == inputs.get('versions', {}).get(mid, 1)
+               for mid in inputs.get('memories', []))
+
+
 def cached_turn(c, who, body, payload_hash):
     old = c.execute('SELECT * FROM turns WHERE owner=? AND id=?', (who, body.id)).fetchone()
     if not old: return None
@@ -595,16 +667,20 @@ def cached_turn(c, who, body, payload_hash):
     result = json.loads(old['result'])
     if result.get('redacted'):
         raise HTTPException(410, '这条回复已随关联数据清除，请发送新消息')
-    result.pop('input_sources', None)
     result['created'] = [mid for mid in result['created'] if not data_control.erased(c, who, 'memory', mid)]
     live = {m['id']: m for m in visible(c, who, body.library) if m['status'] == 'active'} if body.library else {}
     if not knowledge_evidence_valid(c, who, body.library, result):
         raise HTTPException(410, '资料已更新或删除，请重新提问')
-    if not evidence_valid(result, live) or not capsule_evidence_valid(result, allowed_capsule_versions(c, who, body.library)):
+    if result.get('planning') and assistant_state(c, who, body.library)[0] != result['planning']['version']:
+        raise HTTPException(409, '日程或资料已变化，请重新核对。')
+    valid_inputs = context_still_valid(result, live)
+    result.pop('input_sources', None)
+    if not valid_inputs or not evidence_valid(result, live) or not capsule_evidence_valid(result, allowed_capsule_versions(c, who, body.library)):
         result['text'] = '引用记录已经更新，请重新提问。'
         result['citations'] = []
         result.pop('capsuleRefs', None)
         result.pop('memoryImpact', None)
+        result.pop('planning', None)
         result.pop('knowledgeSources', None)
         result.pop('schoolSource', None)
     return result
@@ -721,16 +797,62 @@ def finish_challenge(c, who, challenge_id, result):
               (result['decision'], json.dumps(result, ensure_ascii=False), who, challenge_id))
 
 
-def record_candidates(c, who, bid, source, candidates, stamp):
+def retire_memories(c, who, bid, retiring, stamp, *, forget):
+    """Soft withdrawal only. Permanent deletion still requires the ledger's explicit confirmation."""
+    for mid, version in retiring:
+        row = c.execute("SELECT * FROM memories WHERE owner=? AND bid=? AND id=? AND status='active' AND version=?",
+                        (who, bid, mid, version)).fetchone()
+        if not row:
+            raise HTTPException(409, '记忆已经变化，请重新确认')
+        c.execute("UPDATE memories SET status='superseded',updated=?,version=version+1 WHERE owner=? AND id=?",
+                  (stamp, who, mid))
+        c.execute('INSERT INTO events VALUES(?,?,?,?,?,?,?)',
+                  (who, uid(), mid, 'forget' if forget else 'change_goal',
+                   json.dumps({'status': 'active', 'version': version}), json.dumps({'status': 'superseded'}), stamp))
+        c.execute('DELETE FROM opportunity_conditions WHERE owner=? AND source=?', (who, row['source']))
+        data_control.invalidate_knowledge_replies(c, who, bid, mid, memory=True)
+    if retiring:
+        invalidate_challenges(c, who, bid=bid, invalid_only=True)
+        data_control.advance(c, who)
+
+
+MEMORY_TTL = 90 * 86400000
+
+
+def record_candidates(c, who, bid, source, candidates, stamp, *, renewals=None):
+    """Only a fresh, direct statement can extend a live item. Backfills never count."""
     if data_control.blocked(c, who, source):
         return []
     created = []
+    seen = set()
     for content, kind, slot in candidates:
-        if c.execute('SELECT 1 FROM memories WHERE owner=? AND bid=? AND content=?', (who, bid, content)).fetchone():
+        if content in seen:
             continue
+        seen.add(content)
+        previous = c.execute('''SELECT m.*,s.text original FROM memories m JOIN messages s
+            ON s.owner=m.owner AND s.id=m.source AND s.bid=m.bid
+            WHERE m.owner=? AND m.bid=? AND m.content=?
+            ORDER BY m.created DESC,m.rowid DESC LIMIT 1''', (who, bid, content)).fetchone()
+        if previous:
+            if (renewals is None or previous['status'] != 'active' or previous['source'] == source
+                    or not allowed(c, who, previous['original'] + content)
+                    or data_control.blocked(c, who, previous['source'])
+                    or c.execute('''SELECT 1 FROM deleted_conversations d JOIN messages s
+                        ON d.owner=s.owner AND d.cid=s.cid WHERE s.owner=? AND s.id=?''',
+                                 (who, previous['source'])).fetchone()):
+                continue
+            if previous['expires'] >= stamp:
+                # The content, original source and existing citations remain unchanged.
+                if previous['expires'] < stamp + MEMORY_TTL:
+                    c.execute('UPDATE memories SET expires=?,updated=? WHERE owner=? AND id=?',
+                              (stamp + MEMORY_TTL, stamp, who, previous['id']))
+                    renewals.append(previous['id'])
+                continue
+            # A lapsed statement gets its new source. Do not restore expired reminders,
+            # prior consent to participate, stale evidence versions or old corrections.
         mid = uid()
         c.execute('INSERT INTO memories VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
-                  (who, mid, bid, source, content, kind, slot, 'active', stamp, stamp, stamp + 90*86400000, 1))
+                  (who, mid, bid, source, content, kind, slot, 'active', stamp, stamp, stamp + MEMORY_TTL, 1))
         created.append(mid)
     return created
 
@@ -876,7 +998,8 @@ def backfill_source(c, job, source_id):
         AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.owner=m.owner AND t.id=m.id
             AND json_extract(t.result, '$.extraction')='search_only')''',
                        (job['owner'], job['bid'], source_id, job['start'], job['end'])).fetchone()
-    if not source or job['category'] not in categories(source['text']) or not allowed(c, job['owner'], source['text']):
+    if (not source or job['category'] not in categories(source['text']) or not allowed(c, job['owner'], source['text'])
+            or memory_policy.forget_target(source['text']) is not None):
         return None
     if c.execute("SELECT 1 FROM memories WHERE owner=? AND bid=? AND source=? AND (status<>'active' OR version>1)",
                  (job['owner'], job['bid'], source_id)).fetchone():
@@ -1019,8 +1142,12 @@ def archive_context(c, who, body):
         return allowed(c, who, text)
     trackers = archive.trackers(c, who, body.library, permitted)
     evidence = []
-    if re.search(r'我|目标|原本|以前|现在|改主意|不再', body.text):
-        evidence = archive.change_candidates(visible(c, who, body.library), permitted)
+    if re.search(r'我(?:决定|改|不|计划|打算)|改主意|改为|改成|不再|现在|原来|以前|目标变|换了|放弃|停止', body.text):
+        choices = archive.change_candidates(visible(c, who, body.library), permitted)
+        evidence = memory_retrieval.select_memories(body.text, choices, limit=4)
+    # Tracker names can themselves be personal. Only include likely check-ins.
+    trackers = [t for t in trackers if t['name'] in body.text or
+                (t['unit'] in body.text and re.search(r'\d|[一二两三四五六七八九十]|完成|打卡', body.text))]
     return trackers, evidence
 
 
@@ -1029,10 +1156,19 @@ def reply_for_school(body, before):
     memories = before['memories']
     result = {'behavior': body.mode if body.mode != '自动' else '分析',
               'citations': [], 'provider': 'local-school'}
-    if school.get('name'):
+    current = next((m for m in memories if not re.search('以前|曾经|过去|之前|原来|毕业于', m['content'])
+                    and re.search('现在|目前|转学|转到|就读|我在.+(?:读|上学)|我的学校是', m['content'])), None)
+    conflict = school.get('name') and current and school['name'] not in current['content']
+    if conflict:
+        result.update(text=f"你说过「{current['content']}」，学校信息里填的是{school['name']}。现在以哪所为准？",
+                      schoolSource=school, citations=[current['id']],
+                      memory_input_versions={current['id']: current['version']})
+    elif school.get('name'):
         result.update(text=f"你在当前记忆库里填写的学校是{school['name']}。", schoolSource=school)
     elif memories:
-        result['text'] = '当前记忆库里有这些就读记录：\n' + '\n'.join(f"「{row['content']}」" for row in memories)
+        if current and current == memories[0]:
+            memories = [current]
+        result['text'] = '你说过' + '、'.join(f"「{row['content']}」" for row in memories) + '。'
         result['citations'] = [row['id'] for row in memories]
         result['memory_input_versions'] = {row['id']: row['version'] for row in memories}
     elif school.get('url'):
@@ -1135,6 +1271,9 @@ def reply_with_knowledge(body, before):
                             '过期或不符硬条件的项目不可推荐。截止或资格缺少依据时标为待核实，'
                             '说明具体缺哪一项。证书仅证明其原文写明的奖项或经历。'
                             '用户本次放宽偏好时仍须核对公告硬条件。')
+        advice = arrival_time.derive(body.text, kept, before['memories'])
+        if advice:
+            instruction += '\n' + advice.instruction()
         school_context = {'school': school} if before['personal'] and school.get('name') else {}
         try:
             generated = deepseek.generate(body.text, body.mode, before['memories'],
@@ -1159,7 +1298,8 @@ def reply_with_knowledge(body, before):
                          'knowledgeSources': excerpts, 'citations': []}
         else:
             generated = evidence_checks.verify(generated, body.text, kept, sources, before['memories'])
-        if before['personal']:
+        if before['memories']:
+            # Mixed questions can use a habit even without a first-person keyword.
             generated['memory_input_versions'] = {row['id']: row['version'] for row in before['memories']}
     if used_school_site:
         generated['schoolSource'] = school
@@ -1187,28 +1327,36 @@ def process_turn(body, who, on_text=None):
         cached = cached_turn(c, who, body, payload_hash)
         if cached is not None: return cached
         turn_started = now()
-        trackers, previous_views = ([], []) if body.webSearch else archive_context(c, who, body)
+        trackers, previous_views = ([], []) if (body.webSearch or before['forget'] or before['isolated']
+                                                or before['recall'] or before['planning']) else archive_context(c, who, body)
+        revoked = {mid for mid, _ in before['retiring']}
+        previous_views = [m for m in previous_views if m['id'] not in revoked]
         open_challenge = c.execute("SELECT * FROM challenges WHERE owner=? AND cid=? AND sid=? AND status='pending'",
                                    (who, body.conversation, body.segment)).fetchone()
         if open_challenge and not challenge_evidence(c, open_challenge):
             c.execute("UPDATE challenges SET status='invalidated' WHERE owner=? AND id=?", (who, open_challenge['id']))
             open_challenge = None
     # Network I/O never holds the SQLite write lock. Failures leave no partial turn.
-    reminder = None if body.webSearch else interpret_reminder(body.text, before['permissions'])
+    reminder = None if body.webSearch or before['forget'] else interpret_reminder(body.text, before['permissions'])
     candidate = None
     proposal, archive_failed = None, False
     candidates, memory_method, memory_failed = [], 'none', False
     use_knowledge = bool(before['knowledge_files'] or before['school'] or before['knowledge_deadline'])
     public_only = False
-    if before['school_question']:
+    if before['forget']:
+        generated = {'text': memory_policy.forget_reply(body.library, len(before['retiring'])),
+                     'behavior': '记忆', 'citations': [], 'provider': 'local-memory'}
+    elif before['school_question']:
         generated = reply_for_school(body, before)
+    elif before['planning'] and not reminder:
+        generated = contest_assistant.chat_reply(owner_scope, who, body.library, body.text, body.webSearch, assistant_state)
     elif body.webSearch and before['personal']:
         generated = reply_with_knowledge(body, before)
-    elif body.webSearch and knowledge.personal_question(body.text):
+    elif body.webSearch and not before['isolated'] and knowledge.personal_question(body.text):
         generated = {'text': '选用包含你个人资料的记忆库后，我可以结合获准使用的内容核对。',
                      'behavior': body.mode if body.mode != '自动' else '分析', 'citations': [],
                      'provider': 'local-knowledge'}
-    elif body.webSearch and not knowledge_web.declines_web(body.text):
+    elif body.webSearch and not knowledge_web.declines_web(body.text) and not memory_policy.declines_context(body.text):
         public_only = True
         school = before['school']
         sources, note = knowledge_web.official_lookup(before['official_query'], school_name=school.get('name', ''),
@@ -1224,7 +1372,8 @@ def process_turn(body, who, on_text=None):
     elif reminder:
         generated = {'text': reminder['text'], 'behavior': '提醒', 'citations': [], 'provider': 'local-reminder'}
     else:
-        can_extract = body.library and all(before['permissions'].get(k, False) for k in categories(body.text))
+        can_extract = (body.library and not before['isolated'] and not before['recall']
+                       and all(before['permissions'].get(k, False) for k in categories(body.text)))
         # Memory classification cannot turn a valid conversational reply into an error.
         with ThreadPoolExecutor(max_workers=2) as pool:
             memory_job = pool.submit(choose_memories, body.text) if can_extract else None
@@ -1267,6 +1416,8 @@ def process_turn(body, who, on_text=None):
         if cached is not None: return cached
         if before != after:
             raise HTTPException(409, '对话或记忆在回复期间发生变化，请重试')
+        if generated.get('planning') and assistant_state(c, who, body.library)[0] != generated['planning']['version']:
+            raise HTTPException(409, '日程或资料已变化，请重新核对。')
         if not c.execute('SELECT 1 FROM contexts WHERE owner=? AND id=?', (who, body.segment)).fetchone():
             c.execute('INSERT INTO contexts VALUES(?,?,?,?)', (who, body.segment, body.conversation, body.library))
         stamp = now()
@@ -1274,9 +1425,15 @@ def process_turn(body, who, on_text=None):
         c.execute("UPDATE challenges SET status='invalidated' WHERE owner=? AND cid=? AND sid<>? AND status='pending'",
                   (who, body.conversation, body.segment))
         extraction, created = 'no_match', []
-        if body.webSearch:
+        if before['retiring'] and not candidate and not reminder:
+            retire_memories(c, who, body.library, before['retiring'], stamp, forget=before['forget'])
+        if public_only:
             extraction = 'search_only'
-        elif before['school_question']:
+        elif before['forget'] or before['isolated'] or generated['provider'] == 'local-planning':
+            extraction = 'lookup_only'
+        elif body.webSearch:
+            extraction = 'search_only'
+        elif before['school_question'] or before['recall']:
             extraction = 'lookup_only'
         elif reminder:
             extraction = 'reminder'
@@ -1294,8 +1451,12 @@ def process_turn(body, who, on_text=None):
                       (who, uid(), body.conversation, body.segment, body.library, body.id, candidate['id'],
                        candidate['version'], json.dumps(goals), 'pending', None, None, stamp))
         else:
-            created = record_candidates(c, who, body.library, body.id, candidates, stamp)
-            extraction = 'recorded' if created else ('duplicate' if candidates else ('unavailable' if memory_failed else 'no_match'))
+            renewed = []
+            created = record_candidates(c, who, body.library, body.id, candidates, stamp, renewals=renewed)
+            extraction = ('recorded' if created else 'renewed' if renewed else 'duplicate' if candidates
+                          else 'unavailable' if memory_failed else 'no_match')
+            if renewed:
+                data_control.advance(c, who)
             if created:
                 invalidate_challenges(c, who, bid=body.library, invalid_only=True)
         if proposal and any(proposal.values()):
@@ -1309,17 +1470,24 @@ def process_turn(body, who, on_text=None):
                 generated['archive'] = counts
         if archive_failed:
             generated['archive'] = {'recorded': 0, 'pending': 0, 'changes': 0, 'unavailable': True}
-        if body.library and not body.webSearch and not reminder and allowed(c, who, body.text):
+        if (body.library and not before['forget'] and not before['isolated'] and not body.webSearch
+                and not before['planning'] and not before['recall'] and not reminder and allowed(c, who, body.text)):
             quote = planning.draft_from_chat(body.text)
             if quote and not re.search(r'(?:不要|别|不用|不必)(?:记|保存)', body.text):
                 generated['decisionDraftId'] = planning.save_draft(c, who, body.library, body.id, quote, stamp)
         result = {**generated, 'extraction': extraction, 'created': created, 'timestamp': stamp,
                   'memory_method': memory_method,
                   'evidence_versions': {m['id']: m['version'] for m in before['memories'] if m['id'] in generated['citations']}}
-        uses_history = not (public_only or before['school_question'])
+        uses_history = not (public_only or before['school_question'] or before['forget'] or before['planning'])
+        context_rows = [] if public_only else before['memories']
+        if before['planning']:
+            context_rows = [m for m in context_rows if m['id'] in generated['citations']]
+            if context_rows:
+                result['memory_input_versions'] = {m['id']: m['version'] for m in context_rows}
         inputs = {'messages': before['history_messages'] if uses_history else [],
                   'replies': before['history_replies'] if uses_history else [],
-                  'memories': [] if public_only else [memory['id'] for memory in before['memories']],
+                  'memories': [memory['id'] for memory in context_rows],
+                  'versions': {m['id']: m['version'] for m in context_rows},
                   'knowledge': list(generated.get('knowledge_versions', {}))}
         c.execute('INSERT INTO turns VALUES(?,?,?,?)', (who, body.id, payload_hash,
                   json.dumps({**result, 'input_sources': inputs}, ensure_ascii=False)))
@@ -1463,15 +1631,27 @@ def correct_change(bid: str, change_id: str, body: archive.ChangeAction, request
 
 
 @contextmanager
-def planning_scope(request, bid):
-    who = owner(request)
+def owner_scope(who, bid):
     with db() as c:
         library(c, who, bid)
         yield c, who
 
 
-agenda.register(app, planning_scope, data_control, allowed)
-contest_assistant.register(app, planning_scope, permissions, categories)
+def planning_scope(request, bid):
+    return owner_scope(owner(request), bid)
+
+
+def assistant_state(c, who, bid):
+    access = permissions(c, who)
+
+    def safe(value):
+        return knowledge.file_line_allowed(value, lambda text: all(access.get(k, False) for k in categories(text)))
+
+    return contest_assistant.state(c, who, bid, access, safe, visible(c, who, bid, profile_only=True))
+
+
+agenda.register(app, planning_scope, data_control, allowed, assistant_state)
+contest_assistant.register(app, planning_scope, assistant_state)
 page_watch.register(app, planning_scope, data_control)
 knowledge_compare.register(app, planning_scope, allowed)
 knowledge_search.register(app, planning_scope, permissions, categories)
@@ -1731,8 +1911,8 @@ def context_summary(library_id: str, request: Request):
     who = owner(request)
     with db() as c:
         library(c, who, library_id)
-        rows = [m for m in visible(c, who, library_id) if m['status'] == 'active']
-        return {'provider': 'local-rules', 'summary': '\n'.join(m['content'] for m in rows[:12]), 'sources': [m['source'] for m in rows[:12]]}
+        rows = memory_retrieval.important_first([m for m in visible(c, who, library_id) if m['status'] == 'active'], 12)
+        return {'provider': 'local-rules', 'summary': '\n'.join(m['content'] for m in rows), 'sources': [m['source'] for m in rows]}
 
 
 @app.get('/api/trial/samples')
